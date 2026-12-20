@@ -1,0 +1,43 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/ ..\FrameXML\UI.xsd">
+    <!-- Wird von Blizzards SecureAuraHeaderTemplate erzeugt, sobald die Person einen loesbaren Debuff hat.
+         Der rote Rahmen haengt am Header (= Flaeche des Reinigen-Felds), nicht am kleinen Knopf selbst. -->
+    <Button name="LeinhealnDispelAuraTemplate" virtual="true" enableMouse="false">
+        <Size x="1" y="1"/>
+        <Layers>
+            <Layer level="OVERLAY">
+                <Texture parentKey="edgeTop">
+                    <Size y="3"/>
+                    <Anchors>
+                        <Anchor point="TOPLEFT" relativeKey="$parent.$parent" x="-3" y="3"/>
+                        <Anchor point="TOPRIGHT" relativeKey="$parent.$parent" x="3" y="3"/>
+                    </Anchors>
+                    <Color r="1" g="0.1" b="0.1" a="1"/>
+                </Texture>
+                <Texture parentKey="edgeBottom">
+                    <Size y="3"/>
+                    <Anchors>
+                        <Anchor point="BOTTOMLEFT" relativeKey="$parent.$parent" x="-3" y="-3"/>
+                        <Anchor point="BOTTOMRIGHT" relativeKey="$parent.$parent" x="3" y="-3"/>
+                    </Anchors>
+                    <Color r="1" g="0.1" b="0.1" a="1"/>
+                </Texture>
+                <Texture parentKey="edgeLeft">
+                    <Size x="3"/>
+                    <Anchors>
+                        <Anchor point="TOPLEFT" relativeKey="$parent.$parent" x="-3" y="3"/>
+                        <Anchor point="BOTTOMLEFT" relativeKey="$parent.$parent" x="-3" y="-3"/>
+                    </Anchors>
+                    <Color r="1" g="0.1" b="0.1" a="1"/>
+                </Texture>
+                <Texture parentKey="edgeRight">
+                    <Size x="3"/>
+                    <Anchors>
+                        <Anchor point="TOPRIGHT" relativeKey="$parent.$parent" x="3" y="3"/>
+                        <Anchor point="BOTTOMRIGHT" relativeKey="$parent.$parent" x="3" y="-3"/>
+                    </Anchors>
+                    <Color r="1" g="0.1" b="0.1" a="1"/>
+                </Texture>
+            </Layer>
+        </Layers>
+    </Button>
+</Ui>

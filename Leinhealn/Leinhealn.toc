@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: Leinheal'n
+## Notes: Heiler-Leiste für Gruppe und Schlachtzug: Lebensbalken, eigene Zauber-/Makrofelder je Zeile, Buff-Felder, Tränke, Mana und 5-Sekunden-Regel
+## Author: Bernhard
+## Version: 0.11.2
+## IconTexture: Interface\Icons\Spell_Holy_FlashHeal
+## AddonCompartmentFunc: Leinhealn_ToggleOptions
+## SavedVariables: LeinhealnDB
+
+Templates.xml
+Leinhealn.lua
+Alerts.lua
+Options.lua
