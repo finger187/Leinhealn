@@ -1,4 +1,4 @@
--- Leinheal'n v0.11 – persoenliches Heiler-Addon fuer WoW Forever
+-- Leinheal'n v0.12 – persoenliches Heiler-Addon fuer WoW Forever
 local ADDON, ns = ...
 
 local function Print(msg) print("|cff33ff99Leinheal'n|r: " .. msg) end
@@ -19,7 +19,7 @@ ns.DEFAULTS = {
     classColors = true, showRole = true, roleSize = 0, rolePos = "inline",
     showRange = true, showRaidIcon = true, showReady = true,
     specialMenu = "off", specialTarget = "off",
-    autoRankSlots = true, autoRankBuffs = true, rankShow = "edit", optionsScale = 1, optionsSize = nil,
+    autoRankSlots = true, autoRankBuffs = true, rankShow = "edit", deadClickRebirth = false, optionsScale = 1, optionsSize = nil,
     showTarget = true, showAggro = true, showRes = true, hideBlizzard = false,
     showHealPred = true, showAbsorb = true,
     manaPos = "top", manaHeight = 14, manaPct = true, manaFsr = true,
@@ -44,7 +44,7 @@ local function LD(t)
         numBuffs = 3, buffMode = "side", buffSize = 0,
         showCleanse = true, buffMarker = true, cleanseMsg = true, groupOrient = {},
         textLeft = "name", textRight = "percent", showRowMana = false,
-        cleanseMode = "field", textPos = "sides", nameSize = 0, valueSize = 0, nameMax = 0,
+        cleanseMode = "field", ownBuffs = "bar", textPos = "sides", nameSize = 0, valueSize = 0, nameMax = 0,
         nameColor = "white", textOutline = "OUTLINE",
         raidLayout = "auto", raidOrient = "vertical", raidGroupsPerRow = 4, raidGroups = 8,
         blockPos = {},
@@ -84,11 +84,12 @@ ns.mana = mana
 
 local function M(key) return db and db.mod and db.mod[key] ~= false end
 ns.ModOn = M
+-- ns.hasCleanse = false, wenn die Klasse keinen Reinigungszauber kennt (Krieger, Schurke, ...)
 local function CleanseOn(L) -- Reinigen-Feld links
-    return L and (L.cleanseMode == "field" or L.cleanseMode == "both") and M("cleanseField")
+    return L and (L.cleanseMode == "field" or L.cleanseMode == "both") and M("cleanseField") and ns.hasCleanse ~= false
 end
 local function CleanseFrameOn(L) -- roter Rahmen um den Balken
-    return L and (L.cleanseMode == "frame" or L.cleanseMode == "both") and M("cleanseField")
+    return L and (L.cleanseMode == "frame" or L.cleanseMode == "both") and M("cleanseField") and ns.hasCleanse ~= false
 end
 ns.CleanseAnyOn = function(L) return CleanseOn(L) or CleanseFrameOn(L) end
 
@@ -251,6 +252,7 @@ end
 ---------------------------------------------------------------------------
 local RefreshGroup, ApplyClicks, RowDragStart, RowDragStop -- forward
 local castTrack, pendingBuff = {}, nil
+local sentCasts = {}
 
 local function SetSlot(group, index, info)
     db[group][index] = info
@@ -427,23 +429,30 @@ local function StrictKnown(id)
 end
 
 local function PickCleanse()
+    local before = ns.hasCleanse
     cleanse.id, cleanse.name, cleanse.types = nil, nil, nil
     for _, c in ipairs(CLEANSE_SPELLS) do
         if StrictKnown(c[1]) then
             cleanse.id, cleanse.name, cleanse.types = c[1], C_Spell.GetSpellName(c[1]), c[2]
-            return
+            break
         end
     end
+    ns.hasCleanse = cleanse.id ~= nil
+    return before ~= nil and before ~= ns.hasCleanse -- true = Layout neu noetig
 end
 
 local RES_SPELLS = { 7328, 2006, 2008, 20484 } -- Erloesung, Auferstehung, Geist der Ahnen, Wiedergeburt
+local REBIRTH = 20484 -- Kampf-Wiederbelebung mit langer Abklingzeit: nur auf Wunsch
 local res = {}
 local function PickRes()
     res.id, res.name = nil, nil
     for _, id in ipairs(RES_SPELLS) do
-        if StrictKnown(id) then res.id, res.name = id, C_Spell.GetSpellName(id); return end
+        if (id ~= REBIRTH or (db and db.deadClickRebirth)) and StrictKnown(id) then
+            res.id, res.name = id, C_Spell.GetSpellName(id); return
+        end
     end
 end
+ns.PickRes = function() PickRes(); if not InCombatLockdown() then ForEachRow(ApplyClicks) end end
 
 local function SpellCastName(id)
     local n = C_Spell.GetSpellName(id) or ""
@@ -616,9 +625,39 @@ local function MakeDispelContainer(r, anchor, level, watchBtn)
     end
 end
 
+-- Eigene Buffs mit Restzeit: das Spiel zeichnet Symbol und Zeit selbst, darum auch im Kampf
+local OWN_BUFF_MAX = 6
+local function SetupBuffContainer(r)
+    if not M("dispelContainer") then return end
+    local c = NewTemplateContainer(r)
+    if not c then return end
+    pcall(c.SetFrameLevel, c, r.textFrame:GetFrameLevel() + 2)
+    r.bcFrames = {}
+    local function init(btn)
+        QuietButton(btn)
+        r.bcFrames[#r.bcFrames + 1] = btn
+        local sz = r.bcSize or 12
+        pcall(btn.SetSize, btn, sz, sz)
+    end
+    pcall(c.SetFlowLayoutAnchorPoint, c, "BOTTOMRIGHT")
+    pcall(c.SetFlowLayoutGrowthDirection, c, "LEFT")
+    pcall(c.SetFlowLayoutPadding, c, 1)
+    if c.SetUnit then pcall(c.SetUnit, c, r.unit) end
+    local ok, err = pcall(c.AddAuraGroup, c, "lhown", "HELPFUL|PLAYER", { maxFrameCount = OWN_BUFF_MAX, initializeFrame = init })
+    if ok then
+        r.bcont = c
+    else
+        ns.containerInfo.buffErr = tostring(err)
+        pcall(c.Hide, c)
+    end
+end
+ns.PlayerRow = function() return rowByUnit and rowByUnit["player"] end
+ns.OwnBuffFrameCount = function(r) return r and r.bcFrames and #r.bcFrames or 0 end
+
 local function SetupDispelContainer(r)
     r.dcont = MakeDispelContainer(r, r.cleanse, r.cleanse:GetFrameLevel() + 6, r.cleanse)
     r.fcont = MakeDispelContainer(r, r, r.textFrame:GetFrameLevel() + 3)
+    SetupBuffContainer(r)
 end
 
 -- Wie viele Felder zeigt der Container gerade? Nur fuer die Diagnose (ausserhalb vom Kampf lesbar).
@@ -878,6 +917,7 @@ local function SetRowUnit(r, unit) -- nur ausserhalb des Kampfes
     r.cleanse:SetAttribute("unit", unit)
     if r.dcont and r.dcont.SetUnit then pcall(r.dcont.SetUnit, r.dcont, unit) end
     if r.fcont and r.fcont.SetUnit then pcall(r.fcont.SetUnit, r.fcont, unit) end
+    if r.bcont and r.bcont.SetUnit then pcall(r.bcont.SetUnit, r.bcont, unit) end
     for _, b in ipairs(r.buffs) do if b.bcont and b.bcont.SetUnit then pcall(b.bcont.SetUnit, b.bcont, unit) end end
     rowByUnit[unit] = r
     ApplyClicks(r)
@@ -1580,6 +1620,21 @@ local function LayoutRow(r, L, M)
     if r.dcont then pcall(r.dcont.SetShown, r.dcont, CleanseOn(L) and true or false) end
     if r.fcont then pcall(r.fcont.SetShown, r.fcont, CleanseFrameOn(L) and true or false) end
     if not CleanseFrameOn(L) then r.cframe:Hide() end
+    if r.bcont then
+        local mode = L.ownBuffs or "off"
+        local bs = clamp(math.floor(H * 0.45), 8, 18)
+        r.bcSize = bs
+        for _, f in ipairs(r.bcFrames or {}) do pcall(f.SetSize, f, bs, bs) end
+        pcall(r.bcont.ClearAllPoints, r.bcont)
+        pcall(r.bcont.SetSize, r.bcont, OWN_BUFF_MAX * (bs + 1), bs)
+        if mode == "left" then
+            local off = GAP + 1 + M.buffCols * (size + GAP) + (CleanseOn(L) and (cs + 8) or 4)
+            pcall(r.bcont.SetPoint, r.bcont, "RIGHT", r, "LEFT", -off, 0)
+        else
+            pcall(r.bcont.SetPoint, r.bcont, "BOTTOMRIGHT", r.hp, "BOTTOMRIGHT", -2, 2)
+        end
+        pcall(r.bcont.SetShown, r.bcont, mode ~= "off")
+    end
     PositionTexts(r)
     ApplyClicks(r)
 end
@@ -1628,7 +1683,9 @@ local function Layout()
 
     local manaH = db.manaHeight + 4
     manaBlock:SetSize(La.width, db.manaHeight)
-    local mpos = M("manaBar") and db.manaPos or "off"
+    local _, pclass = UnitClass("player")
+    local noMana = pclass == "WARRIOR" or pclass == "ROGUE"
+    local mpos = (M("manaBar") and not noMana) and db.manaPos or "off"
     manaBlock:SetShown(mpos ~= "off")
     if mpos == "top" then
         manaBlock:ClearAllPoints()
@@ -2523,7 +2580,7 @@ ns.Exists = Exists
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function(self, event, arg1)
+ev:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
     if event == "ADDON_LOADED" then return end
     if event == "PLAYER_LOGIN" then
         LeinhealnDB = LeinhealnDB or {}
@@ -2553,7 +2610,7 @@ ev:SetScript("OnEvent", function(self, event, arg1)
             "UNIT_CONNECTION", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED",
             "SPELL_UPDATE_COOLDOWN", "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED",
             "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
-            "UNIT_SPELLCAST_SUCCEEDED", "UPDATE_MACROS", "SPELL_UPDATE_USABLE", "SPELLS_CHANGED",
+            "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_SENT", "UPDATE_MACROS", "SPELL_UPDATE_USABLE", "SPELLS_CHANGED",
             "PLAYER_ROLES_ASSIGNED", "PLAYER_TARGET_CHANGED", "UNIT_THREAT_SITUATION_UPDATE",
             "INCOMING_RESURRECT_CHANGED", "READY_CHECK", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED",
             "RAID_TARGET_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE",
@@ -2621,9 +2678,10 @@ ev:SetScript("OnEvent", function(self, event, arg1)
         usableDirty = true
         ForEachButton(function(b) if b.rank then SetRankText(b.rank, b.info, b.group) end end)
         if not InCombatLockdown() then
-            PickCleanse()
+            local relayout = PickCleanse()
             PickRes()
             ForEachRow(function(r) ApplyCleanse(r.cleanse); ApplyClicks(r); UpdateCleanse(r) end)
+            if relayout then Layout() end
         else
             refreshPending = true
         end
@@ -2633,8 +2691,45 @@ ev:SetScript("OnEvent", function(self, event, arg1)
         if arg1 == "player" then OnManaUpdate(); usableDirty = true end
         local r = rowByUnit[arg1]
         if r and preview == 0 then UpdateRowMana(r) end
+    elseif event == "UNIT_SPELLCAST_SENT" then
+        -- (unit, Zielname, castGUID, spellID): Ziel merken fuer die eigene Buff-Uhr
+        if arg1 == "player" and type(arg3) == "string" and not issecret(arg3) then
+            local now = GetTime()
+            for k, v in pairs(sentCasts) do if now - v.t > 10 then sentCasts[k] = nil end end
+            sentCasts[arg3] = { target = arg2, spell = arg4, t = now }
+        end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        if arg1 == "player" and mana.secret then mana.fsrStart = GetTime() end
+        -- 5-Sekunden-Regel: startet bei jedem Zauber, der Mana kostet (Mana selbst ist versteckt)
+        if arg1 == "player" then
+            local okC, costs = pcall(C_Spell.GetSpellPowerCost, arg3)
+            if okC and type(costs) == "table" and not issecret(costs) then
+                for _, c in ipairs(costs) do
+                    if c.type == Enum.PowerType.Mana and not issecret(c.cost) and c.cost and c.cost > 0 then
+                        mana.fsrStart = GetTime()
+                        break
+                    end
+                end
+            end
+            -- eigene Buff-Uhr: Ziel aus UNIT_SPELLCAST_SENT
+            local sc = type(arg2) == "string" and not issecret(arg2) and sentCasts[arg2]
+            if sc then
+                sentCasts[arg2] = nil
+                local tname = sc.target
+                local sname = sc.spell and C_Spell.GetSpellName(sc.spell)
+                if sname and type(tname) == "string" and not issecret(tname) and tname ~= "" then
+                    tname = tname:gsub("%-.*$", "")
+                    ForEachRow(function(x)
+                        if x:IsVisible() and Exists(x.unit) then
+                            local okN, n = pcall(UnitName, x.unit)
+                            if okN and not issecret(n) and n == tname then
+                                castTrack[x.unit] = castTrack[x.unit] or {}
+                                castTrack[x.unit][sname] = GetTime()
+                            end
+                        end
+                    end)
+                end
+            end
+        end
         if arg1 == "player" and pendingBuff and pendingBuff.unit and pendingBuff.name and GetTime() - pendingBuff.t < 3 then
             castTrack[pendingBuff.unit] = castTrack[pendingBuff.unit] or {}
             castTrack[pendingBuff.unit][pendingBuff.name] = GetTime()

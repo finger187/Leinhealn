@@ -645,6 +645,8 @@ function ns.CreateOptions()
     y = Header(c, y, "Buffs")
     y = Slider(c, y, "Buff-Felder", "L:numBuffs", 0, ns.MAX_BUFFS, 1)
     y = Cycle(c, y, "Buffs anzeigen", "L:buffMode", { { "side", "links neben dem Balken" }, { "inbar", "klein im Balken" }, { "off", "aus" } })
+    y = Cycle(c, y, "Eigene Buffs mit Restzeit", "L:ownBuffs", { { "bar", "im Balken unten rechts" }, { "left", "links neben der Zeile" }, { "off", "aus" } })
+    y = Note(c, y, "Zeigt alle Buffs, die DU auf die Person gewirkt hast, mit Restzeit – auch im Kampf (das Spiel zeichnet sie selbst).", 2)
     y = Slider(c, y, "Buffgröße im Balken (0 = automatisch)", "L:buffSize", 0, 40, 1)
     y = Check(c, y, "Buff-Marker (goldene Ecke, wenn Buffs aus sind und einer fehlt)", "L:buffMarker")
     y = Header(c, y, "Reinigen")
@@ -922,6 +924,7 @@ function ns.CreateOptions()
     y = Header(c, y, "Klick-Belegung auf dem Balken")
     y = Check(c, y, "Klick-Belegung aktiv (wie Clique)", "clickCast")
     y = Check(c, y, "Tot-Klick: Linksklick auf Tote = Wiederbelebung", "deadClick")
+    y = Check(c, y, "Druide: auch Wiedergeburt (Kampf-Wiederbelebung) per Tot-Klick", "deadClickRebirth", function() ns.PickRes() end)
     for i, k in ipairs(ns.CLICK_KEYS) do
         local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
         local combo = k[1] .. k[2]
@@ -1105,6 +1108,8 @@ function ns.CreateOptions()
         if ci.err then L[#L + 1] = "  Fehler: |cffff9060" .. tostring(ci.err):gsub("|", "||") .. "|r" end
         if ci.unitErr then L[#L + 1] = "  Fehler: |cffff9060" .. tostring(ci.unitErr):gsub("|", "||") .. "|r" end
         L[#L + 1] = "  Filter: " .. tostring(ns.db.dispelFilter):gsub("|", "||")
+        L[#L + 1] = "  Eigene-Buffs-Leiste: " .. (ci.buffErr and ("|cffff9060Fehler: " .. tostring(ci.buffErr):gsub("|", "||") .. "|r")
+            or ("Symbole bei dir gerade: " .. tostring(ns.OwnBuffFrameCount(ns.PlayerRow and ns.PlayerRow()))))
         local fc = ns.DispelFrameCount and ns.DispelFrameCount("player")
         L[#L + 1] = "  Zeigt bei dir gerade: " .. (fc == nil and "keine Zeile für dich" or (fc .. " Feld(er)"))
         L[#L + 1] = " "
