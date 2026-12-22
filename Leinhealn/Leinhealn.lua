@@ -741,7 +741,8 @@ local function DressBuffButton(btn, c)
         pcall(cd.SetHideCountdownNumbers, cd, true)
         btn:SetDurationCooldown(cd)
         local fs = btn:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
-        fs:SetPoint("BOTTOMRIGHT", -1, 1)
+        fs:SetPoint("CENTER", 0, 0)
+        fs:SetJustifyH("CENTER")
         local fmt = BuffTimeFormatter()
         if not (fmt and pcall(btn.SetDurationText, btn, fs, { textFormatter = fmt })) then
             btn:SetDurationText(fs, nil)
@@ -1735,7 +1736,7 @@ local function LayoutRow(r, L, M)
             if b.bcont then pcall(b.bcont.SetFrameLevel, b.bcont, b:GetFrameLevel() + 3) end
             if b.bcont and b.bcont.lhText then
                 local bsz = L.buffMode == "inbar" and inbarSize or size
-                pcall(b.bcont.lhText.SetFont, b.bcont.lhText, STANDARD_TEXT_FONT, clamp(math.floor(bsz * 0.4), 7, 14), "OUTLINE")
+                pcall(b.bcont.lhText.SetFont, b.bcont.lhText, STANDARD_TEXT_FONT, clamp(math.floor(bsz * 0.6), 8, 20), "OUTLINE")
             end
             b:Show()
         else
