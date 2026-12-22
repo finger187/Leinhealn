@@ -1108,7 +1108,7 @@ function ns.CreateOptions()
         if ci.err then L[#L + 1] = "  Fehler: |cffff9060" .. tostring(ci.err):gsub("|", "||") .. "|r" end
         if ci.unitErr then L[#L + 1] = "  Fehler: |cffff9060" .. tostring(ci.unitErr):gsub("|", "||") .. "|r" end
         L[#L + 1] = "  Filter: " .. tostring(ns.db.dispelFilter):gsub("|", "||")
-        L[#L + 1] = "  Buff-Felder über die Engine: " .. tostring(ci.buffOk or 0) .. (ci.buffErr and (" · |cffff9060Fehler: " .. tostring(ci.buffErr):gsub("|", "||") .. "|r") or "")
+        L[#L + 1] = "  Buff-Felder über die Engine: " .. tostring(ci.buffOk or 0) .. " · Zeit: " .. tostring(ci.fmt or "-") .. (ci.buffErr and (" · |cffff9060Fehler: " .. tostring(ci.buffErr):gsub("|", "||") .. "|r") or "")
         local fc = ns.DispelFrameCount and ns.DispelFrameCount("player")
         L[#L + 1] = "  Zeigt bei dir gerade: " .. (fc == nil and "keine Zeile für dich" or (fc .. " Feld(er)"))
         L[#L + 1] = " "

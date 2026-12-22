@@ -695,6 +695,32 @@ local function BuffSlotIDs(info)
     return ids
 end
 
+-- Restzeit nur als Zahl (Minuten, unter 1 Min Sekunden) – das Spiel formatiert selbst,
+-- weil die Restzeit im Kampf geheim ist. Klappt der Formatierer nicht, bleibt Blizzards Standard.
+local buffFmt
+local function BuffTimeFormatter()
+    if buffFmt ~= nil then return buffFmt or nil end
+    buffFmt = false
+    if not (C_StringUtil and C_StringUtil.CreateNumericRuleFormatter) then
+        ns.containerInfo.fmt = "fehlt"; return nil
+    end
+    local Up = Enum.NumericRuleFormatRounding and Enum.NumericRuleFormatRounding.Up
+    local ok, f = pcall(C_StringUtil.CreateNumericRuleFormatter)
+    if not ok or not f then ns.containerInfo.fmt = "fehlt"; return nil end
+    local okB = pcall(f.SetBreakpoints, f, {
+        { threshold = 0,  format = "%d", step = 1, rounding = Up },
+        { threshold = 60, format = "%d", step = 1, rounding = Up, components = { { div = 60 } } },
+    })
+    local okA, a = pcall(f.FormatNumber, f, 30)
+    local okM, m = pcall(f.FormatNumber, f, 125)
+    if okB and okA and okM and a == "30" and m == "3" then
+        buffFmt = f; ns.containerInfo.fmt = "nur Zahl"
+    else
+        ns.containerInfo.fmt = "Standard (" .. tostring(okM and m) .. ")"
+    end
+    return buffFmt or nil
+end
+
 local function DressBuffButton(btn, c)
     QuietButton(btn)
     pcall(function()
@@ -716,7 +742,10 @@ local function DressBuffButton(btn, c)
         btn:SetDurationCooldown(cd)
         local fs = btn:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
         fs:SetPoint("BOTTOMRIGHT", -1, 1)
-        btn:SetDurationText(fs, nil)
+        local fmt = BuffTimeFormatter()
+        if not (fmt and pcall(btn.SetDurationText, btn, fs, { textFormatter = fmt })) then
+            btn:SetDurationText(fs, nil)
+        end
         c.lhText = fs
     end)
 end
