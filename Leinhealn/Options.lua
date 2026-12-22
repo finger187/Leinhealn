@@ -916,6 +916,7 @@ function ns.CreateOptions()
     y = Slider(c, y, "Höhe Manaleiste", "manaHeight", 8, 30, 1)
     y = Check(c, y, "Mana in % (links)", "manaPct")
     y = Check(c, y, "5-Sekunden-Regel (Mitte + oranger Balken)", "manaFsr")
+    y = Check(c, y, "5-Sekunden-Streifen oben im eigenen Lebensbalken", "fsrStripe")
     y, diagText = Note(c, y, "", 1)
     c:SetHeight(-y + 20)
 

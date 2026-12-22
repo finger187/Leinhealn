@@ -22,7 +22,7 @@ ns.DEFAULTS = {
     autoRankSlots = true, autoRankBuffs = true, rankShow = "edit", deadClickRebirth = false, optionsScale = 1, optionsSize = nil,
     showTarget = true, showAggro = true, showRes = true, hideBlizzard = false,
     showHealPred = true, showAbsorb = true,
-    manaPos = "top", manaHeight = 14, manaPct = true, manaFsr = true,
+    manaPos = "top", manaHeight = 14, manaPct = true, manaFsr = true, fsrStripe = true,
     clickCast = false, clicks = {}, hoverKeys = false, deadClick = true,
     snapSize = 10, buffDur = {},
     cleanseText = "Reinigen! (%anzahl)", cleanseFont = 26, cleanseColor = "rot", cleanseSound = "off", dispelFilter = "HARMFUL|RAID_PLAYER_DISPELLABLE", cleanseMsgPos = nil,
@@ -847,6 +847,11 @@ local function CreateRow(unit, parent, name, isRaid)
     r.absorb:SetPoint("TOPLEFT", healTex, "TOPRIGHT")
     r.absorb:SetPoint("BOTTOMLEFT", healTex, "BOTTOMRIGHT")
 
+    r.fsr = r.hp:CreateTexture(nil, "OVERLAY", nil, 6)
+    r.fsr:SetColorTexture(1, 0.55, 0.05, 0.95)
+    r.fsr:SetPoint("TOPLEFT", r.hp, "TOPLEFT", 0, 0)
+    r.fsr:SetHeight(2)
+    r.fsr:Hide()
     r.textFrame = CreateFrame("Frame", nil, r.hp)
     r.textFrame:SetAllPoints()
     r.textFrame:SetFrameLevel(r.hp:GetFrameLevel() + 5)
@@ -1428,6 +1433,46 @@ local function OnManaUpdate()
     if mana.last and cur < mana.last then mana.fsrStart = GetTime() end
     mana.last = cur
 end
+
+-- 5-Sekunden-Streifen oben im eigenen Lebensbalken (laeuft unabhaengig von der Manaleiste)
+local stripeFrame = CreateFrame("Frame")
+local stripeWasOn = false
+stripeFrame:SetScript("OnUpdate", function()
+    local on = db and db.fsrStripe and mana.fsrStart and (GetTime() - mana.fsrStart) < 5 or false
+    if not on and not stripeWasOn then return end -- nichts zu tun, spart Leistung
+    stripeWasOn = on
+    local frac = on and (GetTime() - mana.fsrStart) / 5 or 0
+    local r = rowByUnit["player"]
+    if r then
+        if on and r:IsVisible() then
+            local w = r.hp:GetWidth()
+            r.fsr:SetHeight(math.max(2, math.floor(r.hp:GetHeight() * 0.1)))
+            r.fsr:SetWidth(math.max(1, w * frac))
+            r.fsr:Show()
+        else
+            r.fsr:Hide()
+        end
+    end
+    -- in Raid-Zeilen steht man ggf. unter "raidN"
+    if not r or not r:IsVisible() then
+        ForEachRow(function(x)
+            if x ~= r and x.fsr then
+                local mine = false
+                if on and x:IsVisible() then
+                    local okU, same = pcall(UnitIsUnit, x.unit, "player")
+                    mine = okU and not issecret(same) and same
+                end
+                if mine then
+                    x.fsr:SetHeight(math.max(2, math.floor(x.hp:GetHeight() * 0.1)))
+                    x.fsr:SetWidth(math.max(1, x.hp:GetWidth() * frac))
+                    x.fsr:Show()
+                elseif x.fsr:IsShown() then
+                    x.fsr:Hide()
+                end
+            end
+        end)
+    end
+end)
 
 local manaAcc = 0
 local function OnManaTick(_, elapsed)
