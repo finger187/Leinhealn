@@ -709,11 +709,11 @@ local function BuffTimeFormatter()
     if not ok or not f then ns.containerInfo.fmt = "fehlt"; return nil end
     local okB = pcall(f.SetBreakpoints, f, {
         { threshold = 0,  format = "%d", step = 1, rounding = Up },
-        { threshold = 60, format = "%d", step = 1, rounding = Up, components = { { div = 60 } } },
+        { threshold = 60, format = "%d", step = 1, rounding = Up, components = { { div = 60, step = 1, rounding = Up } } },
     })
     local okA, a = pcall(f.FormatNumber, f, 30)
     local okM, m = pcall(f.FormatNumber, f, 125)
-    if okB and okA and okM and a == "30" and m == "3" then
+    if okB and okA and okM and a == "30" and type(m) == "string" and m:match("^%d+$") then
         buffFmt = f; ns.containerInfo.fmt = "nur Zahl"
     else
         ns.containerInfo.fmt = "Standard (" .. tostring(okM and m) .. ")"
