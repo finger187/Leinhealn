@@ -680,8 +680,9 @@ local slotSerial = 0
 -- deines eigenen Buffs auch im Kampf. Fehlt er, sieht man den roten Rand darunter.
 local function BuffSlotIDs(info)
     if not (info and info.kind == "spell") then return nil end
-    local ids, seen = {}, {}
-    local function add(id) if id and not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
+    -- Format laut Test im Spiel: Nachschlage-Tabelle { [spellID] = true }
+    local ids = {}
+    local function add(id) if id then ids[id] = true end end
     add(info.id)
     add(HighestID(info.id))
     local name = C_Spell.GetSpellName(info.id)
@@ -730,7 +731,7 @@ ApplyBuffContainer = function(b, info)
         pcall(c.SetFrameLevel, c, b:GetFrameLevel() + 3)
         b.bcont = c
         local ok, err = pcall(c.AddAuraSlot, c, "lhb", "HELPFUL|PLAYER", {
-            candidateFilters = { includeSpellIDs = { 0 } },
+            candidateFilters = { includeSpellIDs = { [0] = true } },
             initializeFrame = function(btn) DressBuffButton(btn, c) end,
         })
         if ok then
@@ -744,7 +745,7 @@ ApplyBuffContainer = function(b, info)
     if c.SetUnit then pcall(c.SetUnit, c, b:GetAttribute("unit")) end
     if not b.bslot then b.engine = false; return end
     local ids = BuffSlotIDs(info)
-    local okF, errF = pcall(c.SetAuraSlotCandidateFilters, c, "lhb", { includeSpellIDs = ids or { 0 } })
+    local okF, errF = pcall(c.SetAuraSlotCandidateFilters, c, "lhb", { includeSpellIDs = ids or { [0] = true } })
     if not okF then ns.containerInfo.buffErr = "Filter: " .. tostring(errF) end
     pcall(c.SetAuraSlotEnabled, c, "lhb", ids ~= nil)
     b.engine = okF and ids ~= nil

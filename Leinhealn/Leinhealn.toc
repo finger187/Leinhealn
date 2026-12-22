@@ -2,7 +2,7 @@
 ## Title: Leinheal'n
 ## Notes: Heiler-Leiste für Gruppe und Schlachtzug: Lebensbalken, eigene Zauber-/Makrofelder je Zeile, Buff-Felder, Tränke, Mana und 5-Sekunden-Regel
 ## Author: Bernhard
-## Version: 0.13
+## Version: 0.13.1
 ## IconTexture: Interface\Icons\Spell_Holy_FlashHeal
 ## AddonCompartmentFunc: Leinhealn_ToggleOptions
 ## SavedVariables: LeinhealnDB
