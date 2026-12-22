@@ -1,4 +1,4 @@
--- Leinheal'n v0.12 – persoenliches Heiler-Addon fuer WoW Forever
+-- Leinheal'n v0.13 – persoenliches Heiler-Addon fuer WoW Forever
 local ADDON, ns = ...
 
 local function Print(msg) print("|cff33ff99Leinheal'n|r: " .. msg) end
@@ -347,7 +347,7 @@ local function CreateActionButton(parent, name, group, index, unit)
     b.border = b:CreateTexture(nil, "BACKGROUND", nil, -2)
     b.border:SetPoint("TOPLEFT", -2, 2)
     b.border:SetPoint("BOTTOMRIGHT", 2, -2)
-    b.border:SetColorTexture(1, 0.82, 0, 1)
+    b.border:SetColorTexture(1, 0.25, 0.1, 1)
     b.border:Hide()
 
     b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
@@ -657,7 +657,6 @@ ns.OwnBuffFrameCount = function(r) return r and r.bcFrames and #r.bcFrames or 0 
 local function SetupDispelContainer(r)
     r.dcont = MakeDispelContainer(r, r.cleanse, r.cleanse:GetFrameLevel() + 6, r.cleanse)
     r.fcont = MakeDispelContainer(r, r, r.textFrame:GetFrameLevel() + 3)
-    SetupBuffContainer(r)
 end
 
 -- Wie viele Felder zeigt der Container gerade? Nur fuer die Diagnose (ausserhalb vom Kampf lesbar).
@@ -677,31 +676,78 @@ end
 
 -- experimentell: Buff-Feld zeigt seinen Buff ueber einen Container (Restzeit auch im Kampf)
 local slotSerial = 0
+-- Buff-Felder ueber Blizzards Aura-Engine: das Spiel zeigt Symbol + Restzeit
+-- deines eigenen Buffs auch im Kampf. Fehlt er, sieht man den roten Rand darunter.
+local function BuffSlotIDs(info)
+    if not (info and info.kind == "spell") then return nil end
+    local ids, seen = {}, {}
+    local function add(id) if id and not seen[id] then seen[id] = true; ids[#ids + 1] = id end end
+    add(info.id)
+    add(HighestID(info.id))
+    local name = C_Spell.GetSpellName(info.id)
+    if name then
+        for _, pre in ipairs({ "Großer ", "Greater " }) do -- Grosser Segen zaehlt wie der Segen
+            local ok, si = pcall(C_Spell.GetSpellInfo, pre .. name)
+            if ok and type(si) == "table" and si.spellID and not issecret(si.spellID) then add(si.spellID) end
+        end
+    end
+    return ids
+end
+
+local function DressBuffButton(btn, c)
+    QuietButton(btn)
+    pcall(function()
+        btn:ClearAllPoints()
+        btn:SetAllPoints(c)
+        local bg = btn:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0, 0, 0, 1)
+        local icon = btn:CreateTexture(nil, "ARTWORK")
+        icon:SetPoint("TOPLEFT", 2, -2)
+        icon:SetPoint("BOTTOMRIGHT", -2, 2)
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        btn:SetIcon(icon)
+        local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
+        cd:SetAllPoints(icon)
+        pcall(cd.SetReverse, cd, true)
+        pcall(cd.SetDrawEdge, cd, false)
+        pcall(cd.SetHideCountdownNumbers, cd, true)
+        btn:SetDurationCooldown(cd)
+        local fs = btn:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+        fs:SetPoint("BOTTOMRIGHT", -1, 1)
+        btn:SetDurationText(fs, nil)
+        c.lhText = fs
+    end)
+end
+
 ApplyBuffContainer = function(b, info)
-    if not M("buffContainer") or b.group ~= "buffs" or InCombatLockdown() then return end
+    if not M("dispelContainer") or b.group ~= "buffs" or InCombatLockdown() then return end
     if not b.bcont then
-        b.bcont = NewAuraContainer(b)
-        if not b.bcont then return end
-        b.bcont:SetAllPoints(b)
-        pcall(b.bcont.SetFrameLevel, b.bcont, b:GetFrameLevel() + 4)
+        local c = NewTemplateContainer(b)
+        if not c then return end
+        c:SetPoint("TOPLEFT", b, "TOPLEFT", -2, 2)
+        c:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 2, -2)
+        pcall(c.SetFrameLevel, c, b:GetFrameLevel() + 3)
+        b.bcont = c
+        local ok, err = pcall(c.AddAuraSlot, c, "lhb", "HELPFUL|PLAYER", {
+            candidateFilters = { includeSpellIDs = { 0 } },
+            initializeFrame = function(btn) DressBuffButton(btn, c) end,
+        })
+        if ok then
+            b.bslot = "lhb"
+            ns.containerInfo.buffOk = (ns.containerInfo.buffOk or 0) + 1
+        else
+            ns.containerInfo.buffErr = tostring(err)
+        end
     end
     local c = b.bcont
     if c.SetUnit then pcall(c.SetUnit, c, b:GetAttribute("unit")) end
-    if b.bslot and c.RemoveAuraSlot then pcall(c.RemoveAuraSlot, c, b.bslot) end
-    b.bslot = nil
-    if not (info and info.kind == "spell") then return end
-    slotSerial = slotSerial + 1
-    local key = "lhbuff" .. slotSerial
-    local ok, err = pcall(c.AddAuraSlot, c, key, "HELPFUL", {
-        spellID = info.id, spellName = C_Spell.GetSpellName(info.id),
-        initializeFrame = function(btn) QuietButton(btn); pcall(function() btn:ClearAllPoints(); btn:SetAllPoints(c) end) end,
-    })
-    if ok then
-        b.bslot = key
-        ns.containerInfo.buffOk = ns.containerInfo.buffOk + 1
-    else
-        ns.containerInfo.buffErr = tostring(err)
-    end
+    if not b.bslot then b.engine = false; return end
+    local ids = BuffSlotIDs(info)
+    local okF, errF = pcall(c.SetAuraSlotCandidateFilters, c, "lhb", { includeSpellIDs = ids or { 0 } })
+    if not okF then ns.containerInfo.buffErr = "Filter: " .. tostring(errF) end
+    pcall(c.SetAuraSlotEnabled, c, "lhb", ids ~= nil)
+    b.engine = okF and ids ~= nil
 end
 
 local function CreateCleanseButton(r)
@@ -922,7 +968,9 @@ local function SetRowUnit(r, unit) -- nur ausserhalb des Kampfes
     r.cleanse:SetAttribute("unit", unit)
     if r.dcont and r.dcont.SetUnit then pcall(r.dcont.SetUnit, r.dcont, unit) end
     if r.fcont and r.fcont.SetUnit then pcall(r.fcont.SetUnit, r.fcont, unit) end
-    if r.bcont and r.bcont.SetUnit then pcall(r.bcont.SetUnit, r.bcont, unit) end
+    for _, b in ipairs(r.buffs or {}) do
+        if b.bcont and b.bcont.SetUnit then pcall(b.bcont.SetUnit, b.bcont, unit) end
+    end
     for _, b in ipairs(r.buffs) do if b.bcont and b.bcont.SetUnit then pcall(b.bcont.SetUnit, b.bcont, unit) end end
     rowByUnit[unit] = r
     ApplyClicks(r)
@@ -1273,7 +1321,10 @@ local function UpdateBuffs(r)
         b.text:SetText("")
         if info then b.icon:SetAlpha(1) end
         local durShown = false
-        if info and info.kind == "spell" and exists then
+        if b.engine then
+            -- das Spiel deckt den Rand mit dem Buff-Symbol ab, solange dein Buff drauf ist
+            b.border:SetShown(exists and true or false)
+        elseif info and info.kind == "spell" and exists then
             local has, exp, aura, name = UnitHasBuff(r.unit, info.id)
             if has == false then
                 b.border:Show()
@@ -1650,6 +1701,11 @@ local function LayoutRow(r, L, M)
                 b:SetSize(size, size)
                 b:SetFrameLevel(r:GetFrameLevel() + 2)
                 b:SetPoint("TOPRIGHT", r, "TOPLEFT", -(GAP + 1 + col * (size + GAP)), -(y0 + row * (size + GAP)))
+            end
+            if b.bcont then pcall(b.bcont.SetFrameLevel, b.bcont, b:GetFrameLevel() + 3) end
+            if b.bcont and b.bcont.lhText then
+                local bsz = L.buffMode == "inbar" and inbarSize or size
+                pcall(b.bcont.lhText.SetFont, b.bcont.lhText, STANDARD_TEXT_FONT, clamp(math.floor(bsz * 0.4), 7, 14), "OUTLINE")
             end
             b:Show()
         else
