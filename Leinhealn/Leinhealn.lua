@@ -471,6 +471,7 @@ local function ApplyCleanse(b)
         b:SetAttribute("spell", cleanse.name or cleanse.id)
     end
     b.icon:SetTexture(cleanse.id and C_Spell.GetSpellTexture(cleanse.id) or QUESTION_MARK)
+    if b.engIcon then b.engIcon:SetTexture(cleanse.id and C_Spell.GetSpellTexture(cleanse.id) or QUESTION_MARK) end
 end
 
 -- Mehrere Wege, weil nicht jeder Client jeden Filter kennt.
@@ -595,17 +596,14 @@ local function MakeDispelContainer(r, anchor, level, watchBtn)
             RedBorder(btn)
         end)
         if watchBtn then
-            local function upd(shown)
-                watchBtn.contShown = shown
-                if shown and cleanse.id then watchBtn.icon:SetAlpha(1)
-                elseif not watchBtn.glowing then watchBtn.icon:SetAlpha(cleanse.id and 0.15 or 0) end
-            end
-            pcall(btn.HookScript, btn, "OnShow", function() upd(true) end)
-            pcall(btn.HookScript, btn, "OnHide", function() upd(false) end)
-            -- IsShown ist bei Engine-Knöpfen geheim: nicht vergleichen, sonst bricht das Einrichten ab
+            -- Keine OnShow/OnHide-Hooks: dann darf die Engine den Knopf nicht mehr ein-/ausblenden.
+            -- Stattdessen bekommt der Engine-Knopf ein helles Reinigen-Symbol, das mit ihm erscheint.
             pcall(function()
-                local sh = btn:IsShown()
-                if not issecret(sh) and sh == true then upd(true) end
+                local t = btn:CreateTexture(nil, "ARTWORK")
+                t:SetAllPoints(btn)
+                t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                t:SetTexture(cleanse.id and C_Spell.GetSpellTexture(cleanse.id) or QUESTION_MARK)
+                watchBtn.engIcon = t
             end)
         end
     end
