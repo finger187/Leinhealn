@@ -900,6 +900,7 @@ local HOVER_ENTER = [[
 ]]
 local HOVER_LEAVE = [[ owner:ClearBindings() ]]
 
+local CycleManualRole
 local function CreateRow(unit, parent, name, isRaid)
     local r = CreateFrame("Button", name, parent, "SecureUnitButtonTemplate")
     r.unit, r.isRaid = unit, isRaid
@@ -976,6 +977,8 @@ local function CreateRow(unit, parent, name, isRaid)
     r.ov.tex:SetColorTexture(0.2, 0.6, 1, 0.12)
     r.ov:SetScript("OnDragStart", function() RowDragStart(r) end)
     r.ov:SetScript("OnDragStop", function() RowDragStop(r) end)
+    r.ov:RegisterForClicks("RightButtonUp")
+    r.ov:SetScript("OnClick", function() CycleManualRole(r) end)
     r.ov:SetShown(editMode)
     r:SetScript("OnEnter", function() end)
     r:SetScript("OnLeave", function() end)
@@ -1125,13 +1128,40 @@ local function SetRole(r, role)
     PositionTexts(r)
 end
 
+-- Rollen per Hand (nur für dich sichtbar, gespeichert pro Spielername, accountweit)
+local ROLE_CYCLE = { NONE = "TANK", TANK = "HEALER", HEALER = "DAMAGER", DAMAGER = "NONE" }
+local ROLE_NAME = { NONE = "keine Rolle", TANK = "Tank", HEALER = "Heiler", DAMAGER = "DD" }
+local function RowName(r)
+    local n
+    pcall(function()
+        local v = GetUnitName(r.unit, true)
+        if v and not issecret(v) then n = v end
+    end)
+    return n
+end
+local function ManualRole(r)
+    local n = root and root.manualRoles and RowName(r)
+    return n and root.manualRoles[n]
+end
+
 local function UpdateRole(r)
     local role = "NONE"
     pcall(function()
         local v = UnitGroupRolesAssigned(r.unit)
         if not issecret(v) and v then role = v end
     end)
+    if role == "NONE" then role = ManualRole(r) or "NONE" end
     SetRole(r, role)
+end
+
+CycleManualRole = function(r)
+    local n = RowName(r)
+    if not n then print("|cff33ff99Leinheal'n:|r In dieser Zeile ist gerade kein Spieler."); return end
+    root.manualRoles = root.manualRoles or {}
+    local new = ROLE_CYCLE[root.manualRoles[n] or "NONE"]
+    root.manualRoles[n] = (new ~= "NONE") and new or nil
+    UpdateRole(r)
+    print("|cff33ff99Leinheal'n:|r " .. n .. " ist jetzt: " .. ROLE_NAME[new] .. " (nur für dich)")
 end
 
 -- UTF-8-sicher kuerzen (Umlaute zaehlen als ein Zeichen)
@@ -2081,6 +2111,20 @@ function ns.ProfileList()
     table.sort(t)
     return t
 end
+-- Aussehen einer Gruppengröße auf eine andere übertragen (Raid-Anordnung bleibt)
+local RAID_ONLY = { raidLayout = true, raidOrient = true, raidGroupsPerRow = true, raidGroups = true,
+                    groupOrient = true, blockPos = true }
+function ns.CopyLayout(from, to)
+    if from == to or InCombatLockdown() then return false end
+    local S, D = db.layouts[from], db.layouts[to]
+    if not S or not D then return false end
+    for k, v in pairs(S) do
+        if not RAID_ONLY[k] then D[k] = type(v) == "table" and CopyTable(v) or v end
+    end
+    ns.ApplySettings()
+    return true
+end
+
 function ns.CurrentProfile() return root.chars[charKey] or "Standard" end
 function ns.CharKey() return charKey end
 

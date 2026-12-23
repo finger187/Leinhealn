@@ -622,6 +622,24 @@ function ns.CreateOptions()
     c = NewPage("Gruppengrößen"); y = -6
     y = Header(c, y, "Einstellungen je Gruppengröße")
     y = SizeButtons(c, y, ns.LAYOUT_SIZES)
+    do
+        local fs = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetPoint("TOPLEFT", 14, y - 5)
+        fs:SetText("Übernehmen von:")
+        for i, size in ipairs(ns.LAYOUT_SIZES) do
+            Button(c, 120 + (i - 1) * 62, y, 56, size .. "er", function()
+                if size == editSize then return end
+                if ns.CopyLayout(size, editSize) then
+                    RefreshAllControls()
+                    print("|cff33ff99Leinheal'n:|r Einstellungen vom " .. size .. "er auf den " .. editSize .. "er übertragen.")
+                else
+                    print("|cff33ff99Leinheal'n:|r Geht nicht im Kampf.")
+                end
+            end)
+        end
+        y = y - 26
+        y = Note(c, y, "Kopiert das Aussehen in die Größe, die du gerade bearbeitest. Raid-Anordnung (Gruppen, Ausrichtung, Positionen) bleibt.", 1)
+    end
     y = Slider(c, y, "Balkenbreite", "L:width", 60, 400, 5)
     y = Slider(c, y, "Balkenhöhe (wächst automatisch mit den Feldern)", "L:height", 12, 80, 1)
     y = Slider(c, y, "Abstand zwischen Zeilen", "L:spacing", 0, 12, 1)
