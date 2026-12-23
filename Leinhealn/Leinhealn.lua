@@ -602,8 +602,11 @@ local function MakeDispelContainer(r, anchor, level, watchBtn)
             end
             pcall(btn.HookScript, btn, "OnShow", function() upd(true) end)
             pcall(btn.HookScript, btn, "OnHide", function() upd(false) end)
-            local okS, sh = pcall(btn.IsShown, btn)
-            if okS and sh == true then upd(true) end
+            -- IsShown ist bei Engine-Knöpfen geheim: nicht vergleichen, sonst bricht das Einrichten ab
+            pcall(function()
+                local sh = btn:IsShown()
+                if not issecret(sh) and sh == true then upd(true) end
+            end)
         end
     end
     local ok, err
@@ -617,10 +620,11 @@ local function MakeDispelContainer(r, anchor, level, watchBtn)
     end
     if ok then
         ns.containerInfo.ok = true
-        ns.containerInfo.err = nil
+        if not ns.containerInfo.fieldErr then ns.containerInfo.err = nil end
         return c
     else
-        ns.containerInfo.err = "Einrichten: " .. tostring(err)
+        ns.containerInfo.err = (watchBtn and "Feld: " or "Rahmen: ") .. tostring(err)
+        if watchBtn then ns.containerInfo.fieldErr = ns.containerInfo.err end
         pcall(c.Hide, c)
     end
 end
