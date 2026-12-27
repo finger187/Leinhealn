@@ -1,10 +1,11 @@
--- Leinheal'n v0.13 – persoenliches Heiler-Addon fuer WoW Forever
+-- Leinheal'n v0.15 – persoenliches Heiler-Addon fuer WoW Forever
 local ADDON, ns = ...
 
 local function Print(msg) print("|cff33ff99Leinheal'n|r: " .. msg) end
 ns.Print = Print
 
 local PARTY_UNITS = { "player", "party1", "party2", "party3", "party4" }
+local PET_UNITS = { "pet", "partypet1", "partypet2", "partypet3", "partypet4" }
 local MAX_SLOTS, MAX_BUFFS, MAX_POTIONS, MAX_RAID = 12, 8, 8, 40
 ns.MAX_SLOTS, ns.MAX_BUFFS, ns.MAX_POTIONS = MAX_SLOTS, MAX_BUFFS, MAX_POTIONS
 local QUESTION_MARK = 134400
@@ -24,6 +25,7 @@ ns.DEFAULTS = {
     showHealPred = true, showAbsorb = true,
     manaPos = "top", manaHeight = 14, manaPct = true, manaFsr = true, fsrStripe = true,
     clickCast = false, clicks = {}, hoverKeys = false, deadClick = true,
+    fieldsSelfOnly = false, selfRow = false, selfPos = nil, showPets = false, counterOn = true, counterItem = nil,
     snapSize = 10, buffDur = {},
     cleanseText = "Reinigen! (%anzahl)", cleanseFont = 26, cleanseColor = "rot", cleanseSound = "off", dispelFilter = "HARMFUL|RAID_PLAYER_DISPELLABLE", cleanseMsgPos = nil,
     alertPos = nil, alertFont = 18, alertColor = "gelb",
@@ -48,6 +50,7 @@ local function LD(t)
         nameColor = "white", textOutline = "OUTLINE",
         raidLayout = "auto", raidOrient = "vertical", raidGroupsPerRow = 4, raidGroups = 8,
         blockPos = {},
+        othersMode = "list", othersWidth = 0, othersHeight = 0,
     }
     for k, v in pairs(t) do base[k] = v end
     return base
@@ -77,6 +80,7 @@ local potionBar, potionGrip, minimapBtn
 local main, tab, manaBlock, manaBar, fsrBar, manaPctText, manaFsrText
 local partyC, raidC, keyHeader
 local partyRows, blocks, rowByUnit, potionButtons = {}, {}, {}, {}
+local selfRow, petRows = nil, {}
 local layoutPending, refreshPending, assignPending = false, false, false
 local editMode, preview = false, 0
 local mana = {}
@@ -100,6 +104,14 @@ local function Exists(u)
     if issecret(e) then return true end
     return e
 end
+local function IsPlayerUnit(u)
+    if u == "player" then return true end
+    local ok, same = pcall(UnitIsUnit, u, "player")
+    return ok and not issecret(same) and same and true or false
+end
+-- Sicht auf ein Layout mit ein paar geaenderten Werten (Rest kommt aus L)
+local function View(L, over) return setmetatable(over, { __index = L }) end
+
 local function Short(n)
     if n >= 1e6 then return string.format("%.1fM", n / 1e6)
     elseif n >= 1e4 then return string.format("%.0fk", n / 1e3)
@@ -109,6 +121,8 @@ end
 
 local function ForEachRow(fn)
     for _, r in ipairs(partyRows) do fn(r) end
+    for _, r in ipairs(petRows) do fn(r) end
+    if selfRow then fn(selfRow) end
     for _, B in ipairs(blocks) do for _, r in ipairs(B.rows) do fn(r) end end
 end
 
@@ -678,9 +692,25 @@ end
 
 -- experimentell: Buff-Feld zeigt seinen Buff ueber einen Container (Restzeit auch im Kampf)
 local slotSerial = 0
+-- Gegenstand in einem Buff-Feld: welcher Buff gehoert dazu?
+local FOOD_SPELLS = { ["Essen"] = true, ["Food"] = true, ["Trinken"] = true, ["Drink"] = true,
+                      ["Essen & Trinken"] = true, ["Food & Drink"] = true }
+local WELL_FED = { "Satt", "Wohlgenährt", "Well Fed" }
+local function ItemBuff(info)
+    if not (info and info.kind == "item") then return nil end
+    local ok, name, sid = pcall(C_Item.GetItemSpell, info.id)
+    if not ok or issecret(sid) or not sid then return nil end
+    if name and FOOD_SPELLS[name] then return nil, true end
+    return sid
+end
+ns.ItemBuff = ItemBuff
 -- Buff-Felder ueber Blizzards Aura-Engine: das Spiel zeigt Symbol + Restzeit
 -- deines eigenen Buffs auch im Kampf. Fehlt er, sieht man den roten Rand darunter.
 local function BuffSlotIDs(info)
+    if info and info.kind == "item" then
+        local sid = ItemBuff(info)
+        return sid and { [sid] = true } or nil
+    end
     if not (info and info.kind == "spell") then return nil end
     -- Format laut Test im Spiel: Nachschlage-Tabelle { [spellID] = true }
     local ids = {}
@@ -873,6 +903,7 @@ end
 
 RowDragStart = function(r)
     if InCombatLockdown() then return end
+    if r.isSelf then r.moving = r; r:StartMoving(); return end
     local L = ns.activeRaidL
     r.moving = (r.isRaid and L and L.raidLayout == "free") and r:GetParent() or main
     r.moving:StartMoving()
@@ -883,7 +914,15 @@ RowDragStop = function(r)
     if not m then return end
     r.moving = nil
     m:StopMovingOrSizing()
-    if m == main then
+    if m == selfRow then
+        local l, t = m:GetLeft(), m:GetTop()
+        if l and t then
+            l, t = Snap(l), Snap(t)
+            m:ClearAllPoints()
+            m:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+            db.selfPos = { l, t }
+        end
+    elseif m == main then
         local p, _, rp, x, y = m:GetPoint()
         db.point = { p, "UIParent", rp, x, y }
     else
@@ -990,8 +1029,21 @@ local function CreateRow(unit, parent, name, isRaid)
     SecureHandlerWrapScript(r, "OnHide", keyHeader, HOVER_LEAVE) -- Tasten nie haengen lassen
 
     RegisterUnitWatch(r)
+    r.watched = true
     rowByUnit[unit] = r
     return r
+end
+
+-- Sichtbarkeit per Einheit an/aus (nur ausserhalb des Kampfes)
+local function SetWatched(r, on)
+    if not r then return end
+    if on then
+        if not r.watched then RegisterUnitWatch(r); r.watched = true end
+    else
+        if r.watched ~= false then UnregisterUnitWatch(r) end
+        r.watched = false
+        r:Hide()
+    end
 end
 
 local function SetRowUnit(r, unit) -- nur ausserhalb des Kampfes
@@ -1290,6 +1342,29 @@ local function UpdateReady(r)
     end
 end
 
+local function CounterItem()
+    if db.counterItem then return db.counterItem end
+    local _, c = UnitClass("player")
+    if c == "WARLOCK" then return 6265 end -- Seelensplitter
+end
+ns.CounterItem = CounterItem
+
+local function UpdateCounter(r)
+    local id = db.counterOn and CounterItem()
+    local mine = id and not r.isPet and (r.isSelf or IsPlayerUnit(r.unit))
+    if mine and db.selfRow and selfRow and not r.isSelf then mine = false end
+    if not mine then if r.counter then r.counter:Hide() end return end
+    if not r.counter then
+        r.counter = r.textFrame:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+        r.counter:SetPoint("BOTTOMRIGHT", -2, 1)
+    end
+    local n = C_Item.GetItemCount(id, false, false)
+    if issecret(n) then n = "?" end
+    local okT, tex = pcall(C_Item.GetItemIconByID, id)
+    r.counter:SetText(((okT and tex) and ("|T" .. tex .. ":0|t") or "") .. tostring(n or 0))
+    r.counter:Show()
+end
+
 local function UpdateRow(r)
     if preview > 0 then return end
     local u = r.unit
@@ -1314,6 +1389,7 @@ local function UpdateRow(r)
     local _, class = UnitClass(u)
     local c
     if db.classColors and not issecret(class) and class then c = RAID_CLASS_COLORS[class] end
+    if r.isPet then c = { r = 0.45, g = 0.72, b = 0.3 } end
     if isDead then r.hp:SetStatusBarColor(0.4, 0.4, 0.4)
     elseif c then r.hp:SetStatusBarColor(c.r, c.g, c.b)
     else r.hp:SetStatusBarColor(0.2, 0.8, 0.2) end
@@ -1326,6 +1402,7 @@ local function UpdateRow(r)
     UpdateTarget(r)
     UpdateAggro(r)
     UpdateRes(r)
+    UpdateCounter(r)
 end
 
 local function UpdateRange(r)
@@ -1387,8 +1464,22 @@ local function UpdateBuffs(r)
         if b.engine then
             -- das Spiel deckt den Rand mit dem Buff-Symbol ab, solange dein Buff drauf ist
             b.border:SetShown(exists and true or false)
-        elseif info and info.kind == "spell" and exists then
-            local has, exp, aura, name = UnitHasBuff(r.unit, info.id)
+        elseif info and info.kind == "item" and exists and not inCombat and select(2, ItemBuff(info)) then
+            -- Essen: der Satt-Buff hat keine feste Zauber-ID, deshalb nur ausserhalb des Kampfes per Name
+            local fed = false
+            for _, n in ipairs(WELL_FED) do
+                local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, r.unit, n, "HELPFUL")
+                if ok and not issecret(a) and a then
+                    fed = true
+                    local ex = a.expirationTime
+                    if not issecret(ex) and ex and ex > 0 then b.icon:SetAlpha(0.4); SetLeftText(b, ex - GetTime()) end
+                    break
+                end
+            end
+            if not fed then b.border:Show() end
+        elseif info and (info.kind == "spell" or ItemBuff(info)) and exists then
+            local sid = info.kind == "spell" and info.id or ItemBuff(info)
+            local has, exp, aura, name = UnitHasBuff(r.unit, sid)
             if has == false then
                 b.border:Show()
             elseif has then
@@ -1505,7 +1596,10 @@ local function UpdateButtonState(b, info)
     elseif info.kind == "item" then
         SetItemCD(b.cd, info.id)
         local n = C_Item.GetItemCount(info.id, false, true)
-        if not issecret(n) and n then b.text:SetText(n) end
+        if not issecret(n) and n then
+            if b.group == "buffs" and b.rank then b.rank:SetText(n); b.rank:SetTextColor(1, 1, 1)
+            else b.text:SetText(n) end
+        end
     end
 end
 
@@ -1627,7 +1721,9 @@ local function AssignRaid()
     if IsInRaid() then
         for i = 1, MAX_RAID do
             local ok, name, _, sub = pcall(GetRaidRosterInfo, i)
-            if ok and not issecret(name) and name then
+            if ok and not issecret(name) and name and db.selfRow and IsPlayerUnit("raid" .. i) then
+                used[i] = true -- du stehst in deiner eigenen Zeile
+            elseif ok and not issecret(name) and name then
                 if issecret(sub) or not sub or not place(sub, i) then
                     for g = 1, 8 do if place(g, i) then break end end
                 end
@@ -1801,6 +1897,7 @@ local function LayoutRow(r, L, M)
     end
     PositionTexts(r)
     ApplyClicks(r)
+    UpdateCounter(r)
 end
 
 local function ActiveRaidSize()
@@ -1841,7 +1938,25 @@ local function Layout()
     keyHeader:SetAttribute("lh-enabled", db.hoverKeys and true or false)
     if not db.hoverKeys then ClearOverrideBindings(keyHeader) end
 
-    local left = inRaid and 0 or Mp.left
+    -- Gruppe: deine Zeile, Mitspieler (Liste/Gitter/Kompakt), Begleiter
+    local selfOn = db.selfRow and selfRow ~= nil
+    local mode = Lp.othersMode or "list"
+    local cols = tonumber(mode:match("^grid(%d)$") or "") or 1
+    local grid = cols > 1
+    local Lo, Mo = Lp, Mp
+    if mode ~= "list" or db.fieldsSelfOnly then
+        local ow = (Lp.othersWidth or 0) > 0 and Lp.othersWidth
+            or (grid and math.floor((Lp.width - (cols - 1) * Lp.spacing) / cols) or Lp.width)
+        local oh = (Lp.othersHeight or 0) > 0 and Lp.othersHeight
+            or (mode == "compact" and math.max(12, math.floor(Lp.height * 0.6)) or Lp.height)
+        local over = { width = math.max(ow, 30), height = oh, numSlots = 0, numBuffs = 0 }
+        if grid and CleanseOn(Lp) then over.cleanseMode = "frame" end -- Feld links wuerde den Nachbarn verdecken
+        Lo = View(Lp, over)
+        Mo = Metrics(Lo)
+    end
+    local x0 = selfOn and Mo.left or Mp.left
+
+    local left = inRaid and 0 or x0
     local y = -3
     ns.LayoutPotions()
 
@@ -1861,13 +1976,61 @@ local function Layout()
     manaFsrText:SetFont(STANDARD_TEXT_FONT, fsize, "OUTLINE")
 
     local rowsTop = y
-    for i, r in ipairs(partyRows) do
-        LayoutRow(r, Lp, Mp)
-        r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", main, "TOPLEFT", Mp.left, rowsTop - (i - 1) * (Mp.H + Lp.spacing))
+    local yy = rowsTop
+    local partyW = 0
+    local p1 = partyRows[1]
+    LayoutRow(p1, Lp, Mp)
+    p1:ClearAllPoints()
+    p1:SetPoint("TOPLEFT", main, "TOPLEFT", x0, yy)
+    if not selfOn then
+        yy = yy - (Mp.H + Lp.spacing)
+        partyW = Lp.width + Mp.right
+    end
+    local function placeGrid(list, Lx, Mx, startIdx)
+        local n = #list - startIdx + 1
+        for k = startIdx, #list do
+            local r = list[k]
+            local idx = k - startIdx
+            local col, row = idx % cols, math.floor(idx / cols)
+            LayoutRow(r, Lx, Mx)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", main, "TOPLEFT", x0 + col * (Lx.width + Lp.spacing), yy - row * (Mx.H + Lp.spacing))
+        end
+        local rowsN = math.ceil(n / cols)
+        yy = yy - rowsN * (Mx.H + Lp.spacing)
+        partyW = math.max(partyW, math.min(n, cols) * (Lx.width + Lp.spacing) + Mx.right)
+    end
+    placeGrid(partyRows, Lo, Mo, 2)
+    if db.showPets then
+        local Lpet = View(Lo, { numSlots = 0, numBuffs = 0, height = math.max(10, math.floor(Lo.height * 0.75)),
+                                cleanseMode = CleanseFrameOn(Lp) and "frame" or "off" })
+        placeGrid(petRows, Lpet, Metrics(Lpet), 1)
+    end
+    local partyBottom = yy
+
+    -- deine eigene Zeile (frei verschiebbar, auch im Schlachtzug)
+    if selfRow then
+        selfRow:SetScale(db.scale)
+        LayoutRow(selfRow, Lp, Mp)
+        selfRow:ClearAllPoints()
+        if db.selfPos then
+            selfRow:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", db.selfPos[1], db.selfPos[2])
+        else
+            selfRow:SetPoint("BOTTOMLEFT", main, "TOPLEFT", x0, 24)
+        end
+        selfRow:SetMovable(true)
+        selfRow:SetClampedToScreen(true)
+    end
+    rowByUnit["player"] = selfOn and selfRow or partyRows[1]
+    if preview == 0 then
+        SetWatched(partyRows[1], not selfOn)
+        SetWatched(selfRow, selfOn)
+        for _, pr in ipairs(petRows) do SetWatched(pr, db.showPets) end
     end
 
     -- Schlachtzug
+    local LrO = View(Lr, { numSlots = 0, numBuffs = 0 })
+    local MrO = Metrics(LrO)
     local cellW = Mr.left + Lr.width + Mr.right
     local rowStep = Mr.H + Lr.spacing
     local per = Lr.raidGroupsPerRow
@@ -1884,7 +2047,7 @@ local function Layout()
         B.frame:SetSize(vertical and cellW or 5 * cellW, vertical and 5 * rowStep or rowStep)
         B.tab.t:SetText("Gruppe " .. g .. (vertical and " ||" or " –"))
         for k, r in ipairs(B.rows) do
-            LayoutRow(r, Lr, Mr)
+            if db.fieldsSelfOnly and not IsPlayerUnit(r.unit) then LayoutRow(r, LrO, MrO) else LayoutRow(r, Lr, Mr) end
             r:ClearAllPoints()
             if vertical then
                 r:SetPoint("TOPLEFT", B.frame, "TOPLEFT", Mr.left, -(k - 1) * rowStep)
@@ -1913,8 +2076,8 @@ local function Layout()
         bottom = rowsTop - 14
         width = cellW
     else
-        bottom = rowsTop - #PARTY_UNITS * (Mp.H + Lp.spacing)
-        width = Mp.left + Lp.width + Mp.right
+        bottom = partyBottom
+        width = x0 + math.max(partyW, 40)
     end
     if mpos == "bottom" then
         manaBlock:ClearAllPoints()
@@ -1929,7 +2092,10 @@ local function Layout()
 
     if preview == 5 then
         for i, r in ipairs(partyRows) do FakeRow(r, i) end
+        if db.showPets then for i, r in ipairs(petRows) do FakeRow(r, i + 5) end end
+        if selfRow then FakeRow(selfRow, 1) end
     elseif preview > 5 then
+        if selfRow then FakeRow(selfRow, 1) end
         local n = 0
         for _, B in ipairs(blocks) do
             for _, r in ipairs(B.rows) do
@@ -2037,7 +2203,7 @@ local PARTY_VIS, RAID_VIS = "[group:raid] hide; show", "[group:raid] show; hide"
 function ns.SetPreview(n)
     if InCombatLockdown() then Print("Im Kampf nicht möglich."); return end
     preview = n
-    ForEachRow(function(r) UnregisterUnitWatch(r) end)
+    ForEachRow(function(r) UnregisterUnitWatch(r); r.watched = false end)
     if n > 0 then
         UnregisterStateDriver(partyC, "visibility")
         UnregisterStateDriver(raidC, "visibility")
@@ -2046,6 +2212,8 @@ function ns.SetPreview(n)
         ForEachRow(function(r) r:Hide() end)
         if n == 5 then
             for _, r in ipairs(partyRows) do r:Show() end
+            if db.showPets then for _, r in ipairs(petRows) do r:Show() end end
+            if db.selfRow and selfRow then partyRows[1]:Hide() end
         else
             local c = 0
             for _, B in ipairs(blocks) do
@@ -2055,11 +2223,12 @@ function ns.SetPreview(n)
                 end
             end
         end
+        if db.selfRow and selfRow then selfRow:Show() end
         Layout()
     else
         RegisterStateDriver(partyC, "visibility", PARTY_VIS)
         RegisterStateDriver(raidC, "visibility", RAID_VIS)
-        ForEachRow(function(r) RegisterUnitWatch(r) end)
+        ForEachRow(function(r) RegisterUnitWatch(r); r.watched = true end)
         AssignRaid()
         Layout()
         RefreshAll()
@@ -2629,6 +2798,14 @@ local function CreateUI()
     for i, u in ipairs(PARTY_UNITS) do
         partyRows[i] = CreateRow(u, partyC, "LeinhealnParty" .. i, false)
     end
+    for i, u in ipairs(PET_UNITS) do
+        petRows[i] = CreateRow(u, partyC, "LeinhealnPet" .. i, false)
+        petRows[i].isPet = true
+    end
+    selfRow = CreateRow("player", UIParent, "LeinhealnSelf", false)
+    selfRow.isSelf = true
+    selfRow:SetFrameStrata("MEDIUM")
+    rowByUnit["player"] = partyRows[1]
 
     for g = 1, 8 do
         local B = { rows = {} }
@@ -2737,12 +2914,14 @@ SlashCmdList.LEINHEALN = function(msg)
     elseif cmd == "reset" then
         db.point = CopyTable(ns.DEFAULTS.point); db.scale = 1; db.showTitle = true
         for _, L in pairs(db.layouts) do L.blockPos = {} end
-        db.potionPos = nil
+        db.potionPos = nil; db.selfPos = nil
         ns.ApplySettings(); Print("Position zurückgesetzt.")
     elseif cmd == "dispel" then
         DispelDiag()
     elseif cmd == "check" then
         if ns.Alerts_BuffCheck then ns.Alerts_BuffCheck() end
+    elseif cmd == "einrichten" or cmd == "setup" then
+        if ns.ShowSetup then ns.ShowSetup() end
     else
         ns.ToggleOptions()
     end
@@ -2769,6 +2948,7 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
         root = LeinhealnDB
         root.chars = root.chars or {}
         charKey = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+        ns.isNewChar = root.chars[charKey] == nil
         local pname = root.chars[charKey] or "Standard"
         root.profiles[pname] = root.profiles[pname] or {}
         db = root.profiles[pname]
@@ -2793,6 +2973,7 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
             "INCOMING_RESURRECT_CHANGED", "READY_CHECK", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED",
             "RAID_TARGET_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE",
             "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER_SPECIALIZATION_CHANGED",
+            "UNIT_PET", "BAG_UPDATE",
         }) do pcall(self.RegisterEvent, self, e) end
         C_Timer.After(3, CheckSpec)
         -- Sicherheitsnetz, falls Forever beim Talentwechsel kein Ereignis schickt
@@ -2820,6 +3001,11 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
         or event == "UNIT_HEAL_PREDICTION" or event == "UNIT_ABSORB_AMOUNT_CHANGED" or event == "UNIT_CONNECTION" then
         local r = rowByUnit[arg1]
         if r then UpdateRow(r) end
+    elseif event == "UNIT_PET" then
+        for _, pr in ipairs(petRows) do UpdateRow(pr); UpdateBuffs(pr); UpdateCleanse(pr) end
+    elseif event == "BAG_UPDATE" then
+        local pr = rowByUnit["player"]
+        if pr then UpdateCounter(pr) end
     elseif event == "UNIT_AURA" then
         ForRowsOfUnit(arg1, function(r) UpdateBuffs(r); UpdateCleanse(r) end)
     elseif event == "UNIT_THREAT_SITUATION_UPDATE" then

@@ -25,12 +25,14 @@ end
 local function Get(key)
     local p = key:sub(1, 2)
     if p == "L:" then return ns.db.layouts[editSize][key:sub(3)] end
+    if p == "5:" then return ns.db.layouts["5"][key:sub(3)] end
     if p == "W:" then return ns.cdb.watch[key:sub(3)] end
     return ns.db[key]
 end
 local function Set(key, v)
     local p = key:sub(1, 2)
     if p == "L:" then ns.db.layouts[editSize][key:sub(3)] = v
+    elseif p == "5:" then ns.db.layouts["5"][key:sub(3)] = v
     elseif p == "W:" then ns.cdb.watch[key:sub(3)] = v
     else ns.db[key] = v end
 end
@@ -355,9 +357,15 @@ local flash
 local function JumpTo(entry)
     ShowPage(entry.page)
     local p = pages[entry.page]
-    local target = math.max(0, -entry.y - 30)
-    local maxS = p.sf:GetVerticalScrollRange() or 0
-    p.sf:SetVerticalScroll(math.min(target, maxS))
+    local function scroll()
+        if p.sf.UpdateScrollChildRect then p.sf:UpdateScrollChildRect() end
+        local target = math.max(0, -entry.y - 30)
+        local maxS = p.sf:GetVerticalScrollRange() or 0
+        p.sf:SetVerticalScroll(math.min(target, maxS))
+    end
+    scroll()
+    C_Timer.After(0, scroll)
+    C_Timer.After(0.05, scroll)
     if not flash then
         flash = CreateFrame("Frame", nil, f)
         flash.tex = flash:CreateTexture(nil, "OVERLAY")
@@ -554,7 +562,7 @@ function ns.CreateOptions()
     hint:SetPoint("BOTTOMLEFT", 10, 10)
     hint:SetWidth(148)
     hint:SetJustifyH("LEFT")
-    hint:SetText("|cff60ff60Bearbeiten aktiv:|r Felder ziehen, Balken greifen = verschieben, Rechtsklick = leeren, Alt+Klick = Rang festhalten")
+    hint:SetText("|cff60ff60Bearbeiten aktiv:|r Felder ziehen, Balken greifen = verschieben, Rechtsklick = leeren, Feld erst ablegen, dann Alt+Klick = Rang festhalten")
 
     local c, y
 
@@ -663,7 +671,7 @@ function ns.CreateOptions()
     y = Header(c, y, "Buffs")
     y = Slider(c, y, "Buff-Felder", "L:numBuffs", 0, ns.MAX_BUFFS, 1)
     y = Cycle(c, y, "Buffs anzeigen", "L:buffMode", { { "side", "links neben dem Balken" }, { "inbar", "klein im Balken" }, { "off", "aus" } })
-    y = Note(c, y, "Buff-Felder zeigen DEINEN Buff mit Restzeit – auch im Kampf. Roter Rand = dein Buff fehlt.", 2)
+    y = Note(c, y, "Buff-Felder zeigen DEINEN Buff mit Restzeit – auch im Kampf. Roter Rand = dein Buff fehlt. Auch Gegenstände gehen: Tränke, Fläschchen, Essen (Satt-Buff nur außerhalb des Kampfes).", 3)
     y = Slider(c, y, "Buffgröße im Balken (0 = automatisch)", "L:buffSize", 0, 40, 1)
     y = Check(c, y, "Buff-Marker (goldene Ecke, wenn Buffs aus sind und einer fehlt)", "L:buffMarker")
     y = Header(c, y, "Reinigen")
@@ -671,6 +679,42 @@ function ns.CreateOptions()
                                                           { "both", "Feld + Rahmen" }, { "off", "aus" } })
     y = Note(c, y, "Rahmen: dicker roter Rand außen um die Zeile (Aggro ist der dünne Rand innen). Reinigen dann per Klick-Belegung, z. B. Reinigung auf Shift + Rechtsklick legen.", 2)
     y = Check(c, y, "Reinigen-Meldung auf dem Bildschirm", "L:cleanseMsg")
+    c:SetHeight(-y + 20)
+
+    -- Meine Zeile & Begleiter ---------------------------------------------------
+    c = NewPage("Meine Zeile & Begleiter"); y = -6
+    y = Header(c, y, "Meine Zeile")
+    y = Check(c, y, "Felder nur bei mir (Mitspieler nur Lebensbalken)", "fieldsSelfOnly")
+    y = Note(c, y, "Zauber- und Buff-Felder erscheinen nur in deiner eigenen Zeile – praktisch für Klassen, die nur sich selbst buffen. Gilt auch im Schlachtzug.", 2)
+    y = Check(c, y, "Meine Zeile von der Gruppe lösen (frei verschiebbar)", "selfRow")
+    y = Note(c, y, "Bei offenen Optionen die Zeile greifen und hinziehen. Sie bleibt auch allein und im Schlachtzug sichtbar.", 2)
+    Button(c, 16, y, 180, "Position zurücksetzen", function()
+        ns.db.selfPos = nil
+        ns.ApplySettings()
+    end)
+    y = y - 30
+    y = Header(c, y, "Mitspieler (Gruppe bis 5)")
+    y = Cycle(c, y, "Anordnung", "5:othersMode", { { "list", "Liste (wie bisher)" }, { "grid2", "Gitter – 2 nebeneinander" },
+                                                 { "grid3", "Gitter – 3 nebeneinander" }, { "grid4", "Gitter – 4 nebeneinander" },
+                                                 { "compact", "Kompakt (flach, untereinander)" } })
+    y = Slider(c, y, "Breite der Kästen (0 = automatisch)", "5:othersWidth", 0, 400, 5)
+    y = Slider(c, y, "Höhe der Kästen (0 = automatisch)", "5:othersHeight", 0, 80, 1)
+    y = Note(c, y, "Gitter und Kompakt: Mitspieler ohne Felder. Beim Gitter wird ein Reinigen-Feld zum roten Rahmen, damit nichts den Nachbarn verdeckt. Deine Zeile bleibt so groß wie unter „Gruppengrößen“.", 3)
+    y = Header(c, y, "Begleiter")
+    y = Check(c, y, "Begleiter anzeigen (Dämonen, Tiere …)", "showPets")
+    y = Note(c, y, "Eigene kleine Balken unter der Gruppe – für Hexer und Jäger, aber auch für Heiler, wenn das Tier tankt. Klick-Belegung gilt auch hier. Nur in Gruppe und allein, nicht im Schlachtzug.", 3)
+    y = Header(c, y, "Zähler auf meiner Zeile")
+    y = Check(c, y, "Zähler anzeigen (kleine Zahl unten rechts)", "counterOn")
+    DropSlot(c, 16, y, "Gegenstand zum Zählen (leer = Seelensplitter beim Hexer)",
+        function() return ns.db.counterItem and { kind = "item", id = ns.db.counterItem } or nil end,
+        function(info) if info.kind == "item" then ns.db.counterItem = info.id end end,
+        function() ns.db.counterItem = nil end)
+    y = y - 38
+    y = Header(c, y, "Einrichtung")
+    Button(c, 16, y, 220, "Einrichtungs-Dialog starten", function()
+        if ns.ShowSetup then f:Hide(); ns.ShowSetup() end
+    end)
+    y = y - 30
     c:SetHeight(-y + 20)
 
     -- 4 Schlachtzug ------------------------------------------------------------
@@ -958,7 +1002,7 @@ function ns.CreateOptions()
     y = Cycle(c, y, "Menü öffnen", "specialMenu", SPECIAL_KEYS)
     y = Cycle(c, y, "Nur Ziel wählen", "specialTarget", SPECIAL_KEYS)
     y = Note(c, y, "Menü = Rechtsklick-Menü der Person (Flüstern, Betrachten, Handeln …). Funktionieren auch ohne „Klick-Belegung aktiv“. Betrachten klappt nur, wenn die Person nah genug ist; Flüstern immer.", 3)
-    y = Note(c, y, "Ist „Linksklick“ leer, wählt ein Linksklick die Person als Ziel aus. Der Tot-Klick funktioniert auch ohne Klick-Belegung. Alt+Klick auf ein Feld = festen Rang halten.", 3)
+    y = Note(c, y, "Ist „Linksklick“ leer, wählt ein Linksklick die Person als Ziel aus. Der Tot-Klick funktioniert auch ohne Klick-Belegung. Fester Rang: Zauber erst ins Feld ziehen, danach Alt+Klick aufs Feld.", 3)
     y = Header(c, y, "Zauberränge")
     y = Check(c, y, "Felder rechts, Klicks und obere Leiste: immer höchster Rang", "autoRankSlots", function() ns.RefreshActions() end)
     y = Check(c, y, "Buffs links: immer höchster Rang", "autoRankBuffs", function() ns.RefreshActions() end)
@@ -1153,7 +1197,7 @@ function ns.CreateOptions()
 
     -- Navigation links, in Gruppen --------------------------------------------
     local GROUPS = {
-        { "Anzeige", { "Allgemein", "Aussehen", "Gruppengrößen", "Schlachtzug" } },
+        { "Anzeige", { "Allgemein", "Aussehen", "Gruppengrößen", "Meine Zeile & Begleiter", "Schlachtzug" } },
         { "Heilen", { "Reinigen", "Mana" } },
         { "Buffs", { "Buff-Wächter", "Reagenzien & Check" } },
         { "Bedienung", { "Klicks & Tasten", "Obere Leiste" } },
@@ -1240,6 +1284,8 @@ function ns.CreateOptions()
                 if #hits >= 12 then break end
             end
         end
+        results.sel = 1
+        results.n = #hits
         for i, e in ipairs(hits) do
             local r = results.rows[i]
             if not r then
@@ -1250,7 +1296,7 @@ function ns.CreateOptions()
                 r.txt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                 r.txt:SetPoint("LEFT", 6, 0); r.txt:SetWidth(300); r.txt:SetJustifyH("LEFT")
                 r:SetScript("OnEnter", function(self) self.hl:SetColorTexture(1, 1, 1, 0.08) end)
-                r:SetScript("OnLeave", function(self) self.hl:SetColorTexture(1, 1, 1, 0) end)
+                r:SetScript("OnLeave", function(self) self.hl:SetColorTexture(1, 1, 1, self.sel and 0.12 or 0) end)
                 results.rows[i] = r
             end
             r:ClearAllPoints()
@@ -1264,6 +1310,7 @@ function ns.CreateOptions()
             r:Show()
         end
         for i = #hits + 1, #results.rows do results.rows[i]:Hide() end
+        results.Mark()
         if #hits == 0 then
             local r = results.rows[1]
             if r then r.txt:SetText("|cff8f8f8fNichts gefunden|r"); r:SetScript("OnClick", nil); r:Show() end
@@ -1273,10 +1320,23 @@ function ns.CreateOptions()
         end
         results:Show()
     end
+    results.Mark = function()
+        for i, r in ipairs(results.rows) do
+            r.sel = (i == results.sel) and (results.n or 0) > 0
+            r.hl:SetColorTexture(1, 1, 1, r.sel and 0.12 or 0)
+        end
+    end
+    search:SetAltArrowKeyMode(false)
+    search:SetScript("OnArrowPressed", function(_, key)
+        if not results:IsShown() or (results.n or 0) == 0 then return end
+        if key == "DOWN" then results.sel = results.sel % results.n + 1
+        elseif key == "UP" then results.sel = (results.sel - 2) % results.n + 1 end
+        results.Mark()
+    end)
     search:SetScript("OnTextChanged", runSearch)
     search:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus(); results:Hide() end)
     search:SetScript("OnEnterPressed", function(self)
-        local first = results.rows[1]
+        local first = results.rows[results.sel or 1]
         if results:IsShown() and first and first:IsShown() and first:GetScript("OnClick") then first:Click() end
         self:ClearFocus()
     end)
