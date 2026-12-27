@@ -26,6 +26,8 @@ ns.DEFAULTS = {
     manaPos = "top", manaHeight = 14, manaPct = true, manaFsr = true, fsrStripe = true,
     clickCast = false, clicks = {}, hoverKeys = false, deadClick = true,
     fieldsSelfOnly = false, selfRow = false, selfPos = nil, showPets = false, counterOn = true, counterItem = nil,
+    selfWidth = 0, selfHeight = 0,
+    petPos = "group", petFreePos = nil, petWidth = 0, petHeight = 0, petCols = 0, petGap = 2,
     snapSize = 10, buffDur = {},
     cleanseText = "Reinigen! (%anzahl)", cleanseFont = 26, cleanseColor = "rot", cleanseSound = "off", dispelFilter = "HARMFUL|RAID_PLAYER_DISPELLABLE", cleanseMsgPos = nil,
     alertPos = nil, alertFont = 18, alertColor = "gelb",
@@ -80,7 +82,7 @@ local potionBar, potionGrip, minimapBtn
 local main, tab, manaBlock, manaBar, fsrBar, manaPctText, manaFsrText
 local partyC, raidC, keyHeader
 local partyRows, blocks, rowByUnit, potionButtons = {}, {}, {}, {}
-local selfRow, petRows = nil, {}
+local selfRow, petRows, petHolder, petGrip = nil, {}, nil, nil
 local layoutPending, refreshPending, assignPending = false, false, false
 local editMode, preview = false, 0
 local mana = {}
@@ -2001,17 +2003,19 @@ local function Layout()
         partyW = math.max(partyW, math.min(n, cols) * (Lx.width + Lp.spacing) + Mx.right)
     end
     placeGrid(partyRows, Lo, Mo, 2)
-    if db.showPets then
-        local Lpet = View(Lo, { numSlots = 0, numBuffs = 0, height = math.max(10, math.floor(Lo.height * 0.75)),
-                                cleanseMode = CleanseFrameOn(Lp) and "frame" or "off" })
-        placeGrid(petRows, Lpet, Metrics(Lpet), 1)
-    end
     local partyBottom = yy
+    local partyLeft = x0
 
-    -- deine eigene Zeile (frei verschiebbar, auch im Schlachtzug)
+    -- deine eigene Zeile (frei verschiebbar, auch im Schlachtzug), eigene Groesse moeglich
+    local Ls, Ms = Lp, Mp
+    if (db.selfWidth or 0) > 0 or (db.selfHeight or 0) > 0 then
+        Ls = View(Lp, { width = (db.selfWidth or 0) > 0 and db.selfWidth or Lp.width,
+                        height = (db.selfHeight or 0) > 0 and db.selfHeight or Lp.height })
+        Ms = Metrics(Ls)
+    end
     if selfRow then
         selfRow:SetScale(db.scale)
-        LayoutRow(selfRow, Lp, Mp)
+        LayoutRow(selfRow, Ls, Ms)
         selfRow:ClearAllPoints()
         if db.selfPos then
             selfRow:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", db.selfPos[1], db.selfPos[2])
@@ -2022,6 +2026,41 @@ local function Layout()
         selfRow:SetClampedToScreen(true)
     end
     rowByUnit["player"] = selfOn and selfRow or partyRows[1]
+
+    -- Begleiter: unter der Gruppe, direkt unter deiner Zeile oder frei
+    if petHolder then
+        petHolder:SetScale(1) -- erbt die Skalierung vom Hauptfenster
+        local pcols = (db.petCols or 0) > 0 and db.petCols or (db.petPos == "group" and cols or 1)
+        local pw = (db.petWidth or 0) > 0 and db.petWidth or Lo.width
+        local ph = (db.petHeight or 0) > 0 and db.petHeight or math.max(10, math.floor(Lo.height * 0.75))
+        local Lpet = View(Lo, { numSlots = 0, numBuffs = 0, width = pw, height = ph,
+                                cleanseMode = CleanseFrameOn(Lp) and "frame" or "off" })
+        local Mpet = Metrics(Lpet)
+        local gap = db.petGap or 2
+        for k, r in ipairs(petRows) do
+            local idx = k - 1
+            local col, row = idx % pcols, math.floor(idx / pcols)
+            LayoutRow(r, Lpet, Mpet)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", petHolder, "TOPLEFT", col * (pw + gap), -row * (Mpet.H + gap))
+        end
+        local prow = math.ceil(#petRows / pcols)
+        petHolder:SetSize(math.min(#petRows, pcols) * (pw + gap), prow * (Mpet.H + gap))
+        petHolder:ClearAllPoints()
+        local mine = selfOn and selfRow or partyRows[1]
+        if db.petPos == "free" and db.petFreePos then
+            petHolder:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", db.petFreePos[1], db.petFreePos[2])
+        elseif db.petPos == "self" or db.petPos == "free" then
+            petHolder:SetPoint("TOPLEFT", mine, "BOTTOMLEFT", 0, -gap)
+        else
+            petHolder:SetPoint("TOPLEFT", main, "TOPLEFT", partyLeft, partyBottom)
+            if db.showPets then
+                partyBottom = partyBottom - prow * (Mpet.H + gap)
+                partyW = math.max(partyW, math.min(#petRows, pcols) * (pw + gap))
+            end
+        end
+        petGrip:SetShown(editMode and db.showPets and db.petPos == "free")
+    end
     if preview == 0 then
         SetWatched(partyRows[1], not selfOn)
         SetWatched(selfRow, selfOn)
@@ -2163,6 +2202,7 @@ function ns.SetEditMode(on)
         r.cleanse.ov:SetShown(editMode)
     end)
     potionGrip:SetShown(editMode and M("potionBar") and db.numPotions > 0)
+    if petGrip then petGrip:SetShown(editMode and db.showPets and db.petPos == "free") end
     if ns.Alerts_SetEditMode then ns.Alerts_SetEditMode(editMode) end
     UpdateTab()
 end
@@ -2798,8 +2838,38 @@ local function CreateUI()
     for i, u in ipairs(PARTY_UNITS) do
         partyRows[i] = CreateRow(u, partyC, "LeinhealnParty" .. i, false)
     end
+    petHolder = CreateFrame("Frame", "LeinhealnPets", partyC)
+    petHolder:SetSize(10, 10)
+    petHolder:SetMovable(true)
+    petHolder:SetClampedToScreen(true)
+    petGrip = CreateFrame("Frame", nil, petHolder)
+    petGrip:SetPoint("BOTTOMLEFT", petHolder, "TOPLEFT", 0, 1)
+    petGrip:SetSize(90, 12)
+    petGrip:EnableMouse(true)
+    petGrip:RegisterForDrag("LeftButton")
+    petGrip.bg = petGrip:CreateTexture(nil, "BACKGROUND")
+    petGrip.bg:SetAllPoints()
+    petGrip.bg:SetColorTexture(0.1, 0.4, 0.15, 0.9)
+    petGrip.t = petGrip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    petGrip.t:SetPoint("CENTER")
+    petGrip.t:SetText("Begleiter ziehen")
+    petGrip:SetScript("OnDragStart", function()
+        if InCombatLockdown() then return end
+        petHolder:StartMoving()
+    end)
+    petGrip:SetScript("OnDragStop", function()
+        petHolder:StopMovingOrSizing()
+        local l, t = petHolder:GetLeft(), petHolder:GetTop()
+        if l and t then
+            l, t = Snap(l), Snap(t)
+            petHolder:ClearAllPoints()
+            petHolder:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+            db.petFreePos = { l, t }
+        end
+    end)
+    petGrip:Hide()
     for i, u in ipairs(PET_UNITS) do
-        petRows[i] = CreateRow(u, partyC, "LeinhealnPet" .. i, false)
+        petRows[i] = CreateRow(u, petHolder, "LeinhealnPet" .. i, false)
         petRows[i].isPet = true
     end
     selfRow = CreateRow("player", UIParent, "LeinhealnSelf", false)
@@ -2914,7 +2984,7 @@ SlashCmdList.LEINHEALN = function(msg)
     elseif cmd == "reset" then
         db.point = CopyTable(ns.DEFAULTS.point); db.scale = 1; db.showTitle = true
         for _, L in pairs(db.layouts) do L.blockPos = {} end
-        db.potionPos = nil; db.selfPos = nil
+        db.potionPos = nil; db.selfPos = nil; db.petFreePos = nil
         ns.ApplySettings(); Print("Position zurückgesetzt.")
     elseif cmd == "dispel" then
         DispelDiag()
