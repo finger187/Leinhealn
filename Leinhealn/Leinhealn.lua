@@ -2067,11 +2067,24 @@ local function Layout()
         for _, pr in ipairs(petRows) do SetWatched(pr, db.showPets) end
     end
 
-    -- Schlachtzug
-    local LrO = View(Lr, { numSlots = 0, numBuffs = 0 })
+    -- Schlachtzug: Mitspieler auf Wunsch kleiner (wie bei der Gruppe), Felder auf Wunsch nur bei dir
+    local rmode = Lr.othersMode or "list"
+    local rcols = tonumber(rmode:match("^grid(%d)$") or "") or 1
+    local small = rmode ~= "list" or (Lr.othersWidth or 0) > 0 or (Lr.othersHeight or 0) > 0
+    local rover = { numSlots = 0, numBuffs = 0 }
+    if small then
+        rover.width = (Lr.othersWidth or 0) > 0 and Lr.othersWidth
+            or (rcols > 1 and math.max(30, math.floor((Lr.width - (rcols - 1) * Lr.spacing) / rcols)) or Lr.width)
+        rover.height = (Lr.othersHeight or 0) > 0 and Lr.othersHeight
+            or (rmode == "compact" and math.max(12, math.floor(Lr.height * 0.6)) or Lr.height)
+        if CleanseOn(Lr) and rcols > 1 then rover.cleanseMode = "frame" end
+    end
+    local LrO = View(Lr, rover)
     local MrO = Metrics(LrO)
-    local cellW = Mr.left + Lr.width + Mr.right
-    local rowStep = Mr.H + Lr.spacing
+    local Lc, Mc = Lr, Mr
+    if small then Lc, Mc = LrO, MrO end -- im Raster haben alle Kaesten dieselbe Groesse
+    local cellW = Mc.left + Lc.width + Mc.right
+    local rowStep = Mc.H + Lr.spacing
     local per = Lr.raidGroupsPerRow
     local nGroups = preview > 5 and math.ceil(preview / 5) or Lr.raidGroups
     local function isVert(g) return (Lr.groupOrient[g] or Lr.raidOrient) == "vertical" end
@@ -2086,12 +2099,12 @@ local function Layout()
         B.frame:SetSize(vertical and cellW or 5 * cellW, vertical and 5 * rowStep or rowStep)
         B.tab.t:SetText("Gruppe " .. g .. (vertical and " ||" or " –"))
         for k, r in ipairs(B.rows) do
-            if db.fieldsSelfOnly and not IsPlayerUnit(r.unit) then LayoutRow(r, LrO, MrO) else LayoutRow(r, Lr, Mr) end
+            if small or (db.fieldsSelfOnly and not IsPlayerUnit(r.unit)) then LayoutRow(r, LrO, MrO) else LayoutRow(r, Lr, Mr) end
             r:ClearAllPoints()
             if vertical then
-                r:SetPoint("TOPLEFT", B.frame, "TOPLEFT", Mr.left, -(k - 1) * rowStep)
+                r:SetPoint("TOPLEFT", B.frame, "TOPLEFT", Mc.left, -(k - 1) * rowStep)
             else
-                r:SetPoint("TOPLEFT", B.frame, "TOPLEFT", Mr.left + (k - 1) * cellW, 0)
+                r:SetPoint("TOPLEFT", B.frame, "TOPLEFT", Mc.left + (k - 1) * cellW, 0)
             end
         end
         B.frame:ClearAllPoints()

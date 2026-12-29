@@ -695,13 +695,15 @@ function ns.CreateOptions()
         ns.ApplySettings()
     end)
     y = y - 30
-    y = Header(c, y, "Mitspieler (Gruppe bis 5)")
-    y = Cycle(c, y, "Anordnung", "5:othersMode", { { "list", "Liste (wie bisher)" }, { "grid2", "Gitter – 2 nebeneinander" },
+    y = Header(c, y, "Mitspieler")
+    y = SizeButtons(c, y, ns.LAYOUT_SIZES)
+    y = Cycle(c, y, "Anordnung / Größe", "L:othersMode", { { "list", "Liste (wie bisher)" }, { "grid2", "Gitter – 2 nebeneinander" },
                                                  { "grid3", "Gitter – 3 nebeneinander" }, { "grid4", "Gitter – 4 nebeneinander" },
                                                  { "compact", "Kompakt (flach, untereinander)" } })
-    y = Slider(c, y, "Breite der Kästen (0 = automatisch)", "5:othersWidth", 0, 400, 5)
-    y = Slider(c, y, "Höhe der Kästen (0 = automatisch)", "5:othersHeight", 0, 80, 1)
-    y = Note(c, y, "Gitter und Kompakt: Mitspieler ohne Felder. Beim Gitter wird ein Reinigen-Feld zum roten Rahmen, damit nichts den Nachbarn verdeckt. Deine Zeile bleibt so groß wie unter „Gruppengrößen“.", 3)
+    y = Slider(c, y, "Breite der Kästen (0 = automatisch)", "L:othersWidth", 0, 400, 5)
+    y = Slider(c, y, "Höhe der Kästen (0 = automatisch)", "L:othersHeight", 0, 80, 1)
+    y = Note(c, y, "Gilt für die oben gewählte Gruppengröße und wird mit „Übernehmen von“ mitkopiert. Gitter und Kompakt: Mitspieler ohne Felder, ein Reinigen-Feld wird beim Gitter zum roten Rahmen.", 3)
+    y = Note(c, y, "Im Schlachtzug sind alle Kästen gleich groß – deine große Zeile bekommst du dort über „Meine Zeile lösen“. Im Raid bestimmt die Gitter-Zahl nur die Breite, die Gruppen bleiben wie unter „Schlachtzug“ angeordnet.", 3)
     y = Header(c, y, "Begleiter")
     y = Check(c, y, "Begleiter anzeigen (Dämonen, Tiere …)", "showPets")
     y = Cycle(c, y, "Position", "petPos", { { "group", "unter der Gruppe" }, { "self", "direkt unter meiner Zeile" },
