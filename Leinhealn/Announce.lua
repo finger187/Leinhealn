@@ -119,8 +119,19 @@ local function IsPlayerTarget(unit)
     return ok and not issecret(p) and p
 end
 
+-- Nachrichten, die erst beim naechsten Tasten-/Mausdruck raus duerfen (Zauber aus der Tasche)
+local pending = {}
+local function Flush()
+    if #pending == 0 then return end
+    local now = GetTime()
+    for _, p in ipairs(pending) do
+        if now - p.t < 15 then Send(p.msg, p.chan, p.who) end
+    end
+    wipe(pending)
+end
+
 -- Herzstueck: wird bei jedem Zauber-Tastendruck aufgerufen
-local function Fire(name, unit, preview)
+local function Fire(name, unit, preview, tname, deferred)
     local a = A()
     name = BaseName(name)
     if not a or not name then return end
@@ -129,7 +140,7 @@ local function Fire(name, unit, preview)
     if not preview then
         -- ein Tastendruck kann mehrere Haken ausloesen: kurz hintereinander nur einmal
         local t0 = GetTime()
-        if e.lastPress and t0 - e.lastPress < 0.4 then return end
+        if e.lastPress and t0 - e.lastPress < (deferred and 1.5 or 0.4) then return end
         e.lastPress = t0
         if not a.enabled or not e.on then return end
         if e.noCombat and InCombatLockdown() then return end
@@ -141,23 +152,30 @@ local function Fire(name, unit, preview)
     end
     local text = PickText(e)
     if not text then return end
-    local target = TargetName(unit)
+    local target = tname or TargetName(unit)
     local msg = Fill(text, name, target or "?")
     if preview then
         ns.Print("Vorschau: " .. msg)
         return
     end
+    local out = deferred and function(m, c, w) pending[#pending + 1] = { msg = m, chan = c, who = w, t = GetTime() } end or Send
     if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and (e.ch.party or e.ch.raid) then
-        Send(msg, "INSTANCE_CHAT")
+        out(msg, "INSTANCE_CHAT")
     elseif IsInRaid() and e.ch.raid then
-        Send(msg, "RAID")
+        out(msg, "RAID")
     elseif IsInGroup() and e.ch.party then
-        Send(msg, "PARTY")
+        out(msg, "PARTY")
     end
-    if e.ch.say then Send(msg, "SAY") end
-    if e.ch.whisper and target and target ~= "?" and IsPlayerTarget(unit) then
-        local ok, self = pcall(UnitIsUnit, unit or "target", "player")
-        if not (ok and not issecret(self) and self) then Send(msg, "WHISPER", target) end
+    if e.ch.say then out(msg, "SAY") end
+    if e.ch.whisper and target and target ~= "?" then
+        local me = UnitName("player")
+        local isMe = tname and (tname == me or tname:match("^([^%-]+)") == me)
+        if tname then
+            if not isMe then out(msg, "WHISPER", target) end
+        elseif IsPlayerTarget(unit) then
+            local ok, self = pcall(UnitIsUnit, unit or "target", "player")
+            if not (ok and not issecret(self) and self) then out(msg, "WHISPER", target) end
+        end
     end
 end
 ns.AnnFire = Fire
@@ -218,6 +236,38 @@ local function Hook()
     end
 end
 
+-- Welcher Eintrag gehoert zu einer Zauber-ID? (Gegenstaende ueber ihren Benutzen-Zauber)
+local function EntryForSpell(spellID)
+    local a = A()
+    if not a then return nil end
+    local sname = BaseName(C_Spell.GetSpellName(spellID))
+    if sname and a.list[sname] and a.list[sname].kind == "spell" then return sname end
+    for n, e in pairs(a.list) do
+        if e.kind == "item" then
+            local ok, _, sid = pcall(C_Item.GetItemSpell, e.id)
+            if ok and sid == spellID then return n end
+        end
+    end
+end
+
+-- Auffangnetz fuer Wege ohne Haken (z. B. Taschen-Addons): das Spiel meldet jeden Zauberbeginn mit Ziel
+local catcher = CreateFrame("Frame", "LeinhealnAnnounceKeys", UIParent)
+catcher:SetScript("OnKeyDown", function() Flush() end)
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function() Hook() end)
+ev:RegisterEvent("UNIT_SPELLCAST_SENT")
+ev:SetScript("OnEvent", function(_, event, unit, tname, _, spellID)
+    if event == "PLAYER_LOGIN" then
+        Hook()
+        catcher:EnableKeyboard(true)
+        catcher:SetPropagateKeyboardInput(true)
+        if WorldFrame then WorldFrame:HookScript("OnMouseDown", Flush) end
+        return
+    end
+    if unit ~= "player" or not spellID or issecret(spellID) then return end
+    local name = EntryForSpell(spellID)
+    if not name then return end
+    if issecret(tname) or tname == "" then tname = nil end
+    Fire(name, nil, false, tname or UnitName("player"), true)
+end)
