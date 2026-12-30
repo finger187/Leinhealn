@@ -26,6 +26,7 @@ local function Get(key)
     local p = key:sub(1, 2)
     if p == "L:" then return ns.db.layouts[editSize][key:sub(3)] end
     if p == "5:" then return ns.db.layouts["5"][key:sub(3)] end
+    if p == "A:" then local e = ns.AnnEntry and ns.AnnEntry(); return e and e[key:sub(3)] end
     if p == "W:" then return ns.cdb.watch[key:sub(3)] end
     return ns.db[key]
 end
@@ -33,6 +34,7 @@ local function Set(key, v)
     local p = key:sub(1, 2)
     if p == "L:" then ns.db.layouts[editSize][key:sub(3)] = v
     elseif p == "5:" then ns.db.layouts["5"][key:sub(3)] = v
+    elseif p == "A:" then local e = ns.AnnEntry and ns.AnnEntry(); if e then e[key:sub(3)] = v end
     elseif p == "W:" then ns.cdb.watch[key:sub(3)] = v
     else ns.db[key] = v end
 end
@@ -567,6 +569,128 @@ function ns.CreateOptions()
     local c, y
 
     -- 0 Module -----------------------------------------------------------------
+    -- Ansagen -------------------------------------------------------------------
+    c = NewPage("Ansagen"); y = -6
+    local annSel
+    local function E()
+        local a = ns.AnnData and ns.AnnData()
+        if not a then return nil end
+        if not (annSel and a.list[annSel]) then annSel = ns.AnnNames()[1] end
+        return annSel and a.list[annSel] or nil
+    end
+    ns.AnnEntry = E
+    local function EK(field, sub)
+        return {
+            get = function() local e = E(); if not e then return false end; if sub then return e[sub][field] end; return e[field] end,
+            set = function(v) local e = E(); if not e then return end; if sub then e[sub][field] = v else e[field] = v end end,
+        }
+    end
+    y = Header(c, y, "Ansagen beim Zaubern")
+    y = Note(c, y, "Drückst du einen Zauber (Aktionsleiste, Makro oder Leinheal'n-Feld), geht im selben Moment eine Nachricht raus – zufällig oder der Reihe nach aus deinen Texten. Platzhalter: {ziel} = Name, {zauber} = Zauber, {ich} = du.", 3)
+    y = Check(c, y, "Ansagen aktiv (für diesen Charakter)", {
+        get = function() local a = ns.AnnData and ns.AnnData(); return a and a.enabled end,
+        set = function(v) local a = ns.AnnData and ns.AnnData(); if a then a.enabled = v end end })
+    DropSlot(c, 16, y, "Zauber oder Gegenstand hierher ziehen = hinzufügen",
+        function() return nil end,
+        function(info)
+            local n = ns.AnnAdd(info)
+            if n then annSel = n; RefreshAllControls() else ns.Print("Das geht nur mit Zaubern und Gegenständen.") end
+        end,
+        function() end)
+    y = y - 38
+    local annRows = {}
+    local listTop = y
+    for i = 1, 10 do
+        local b = CreateFrame("Button", nil, c, "BackdropTemplate")
+        b:SetSize(330, 20)
+        b:SetPoint("TOPLEFT", 16, listTop - (i - 1) * 22)
+        FlatBackdrop(b, 0.12, 0.12, 0.15, 1, 0.3, 0.3, 0.34, 1)
+        b.t = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.t:SetPoint("LEFT", 8, 0)
+        b.st = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.st:SetPoint("RIGHT", -8, 0)
+        b:SetScript("OnClick", function(self) annSel = self.name; RefreshAllControls() end)
+        b.x = CreateFrame("Button", nil, c, "UIPanelButtonTemplate")
+        b.x:SetSize(22, 20)
+        b.x:SetPoint("LEFT", b, "RIGHT", 4, 0)
+        b.x:SetText("X")
+        b.x:SetScript("OnClick", function()
+            if not IsShiftKeyDown() then ns.Print("Zum Entfernen Shift gedrückt halten und auf X klicken."); return end
+            ns.AnnRemove(b.name)
+            if annSel == b.name then annSel = nil end
+            RefreshAllControls()
+        end)
+        annRows[i] = b
+    end
+    y = listTop - 10 * 22 - 4
+    local emptyNote = c:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    emptyNote:SetPoint("TOPLEFT", 20, listTop - 4)
+    emptyNote:SetText("Noch keine Zauber – zieh oben einen hinein.")
+    local editTitle = c:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    editTitle:SetPoint("TOPLEFT", 16, y - 4)
+    y = y - 24
+    listRefreshers[#listRefreshers + 1] = function()
+        local names = ns.AnnNames and ns.AnnNames() or {}
+        local a = ns.AnnData and ns.AnnData()
+        E()
+        for i, b in ipairs(annRows) do
+            local n = names[i]
+            if n then
+                local e = a.list[n]
+                b.name = n
+                b.t:SetText(n)
+                b.st:SetText(e.on and "|cff33ff99an|r" or "|cff888888aus|r")
+                b:SetBackdropBorderColor(n == annSel and GOLD[1] or 0.3, n == annSel and GOLD[2] or 0.3, n == annSel and GOLD[3] or 0.34, 1)
+                b:Show(); b.x:Show()
+            else
+                b:Hide(); b.x:Hide()
+            end
+        end
+        emptyNote:SetShown(#names == 0)
+        editTitle:SetText(annSel and ("Einstellungen für: |cffffffff" .. annSel .. "|r") or "Kein Zauber gewählt")
+    end
+    y = Check(c, y, "Ansage für diesen Zauber an", EK("on"))
+    y = Header(c, y, "Wohin senden")
+    y = Check(c, y, "Gruppe", EK("party", "ch"))
+    y = Check(c, y, "Schlachtzug", EK("raid", "ch"))
+    y = Check(c, y, "Sagen (/s)", EK("say", "ch"))
+    y = Check(c, y, "Flüstern an das Ziel", EK("whisper", "ch"))
+    y = Note(c, y, "In Gruppen aus dem Dungeon-Finder gehen Gruppe/Schlachtzug in den Instanz-Chat.", 1)
+    y = Header(c, y, "Wann")
+    y = Cycle(c, y, "Reihenfolge der Texte", "A:order", { { "random", "zufällig" }, { "seq", "der Reihe nach" } })
+    y = Slider(c, y, "Spam-Schutz (Sekunden, 0 = aus)", "A:cd", 0, 300, 5)
+    y = Check(c, y, "Nur wenn ich in einer Gruppe bin", EK("groupOnly"))
+    y = Check(c, y, "Nicht im Kampf", EK("noCombat"))
+    y = Header(c, y, "Texte (Schalter = darf gewählt werden)")
+    for i = 1, 6 do
+        local rowY = y
+        Check(c, rowY, "", {
+            get = function() local e = E(); return e and e.texts[i] and e.texts[i].on end,
+            set = function(v) local e = E(); if e and e.texts[i] then e.texts[i].on = v end end }, nil, 12)
+        local eb = CreateFrame("EditBox", nil, c, "InputBoxTemplate")
+        eb:SetSize(390, 20)
+        eb:SetPoint("TOPLEFT", 60, rowY - 2)
+        eb:SetAutoFocus(false)
+        eb:SetMaxLetters(240)
+        local function save(self)
+            local e = E()
+            if e and e.texts[i] then
+                e.texts[i].t = self:GetText()
+                if self:GetText() ~= "" and not e.texts[i].on then e.texts[i].on = true; RefreshAllControls() end
+            end
+        end
+        eb:SetScript("OnEnterPressed", function(self) save(self); self:ClearFocus() end)
+        eb:SetScript("OnEditFocusLost", save)
+        eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        eb.Refresh = function(self) local e = E(); self:SetText(e and e.texts[i] and e.texts[i].t or "") end
+        controls[#controls + 1] = eb
+        y = rowY - 26
+    end
+    Button(c, 16, y, 200, "Vorschau (nur für dich)", function() if annSel then ns.AnnPreview(annSel) end end)
+    y = y - 30
+    y = Note(c, y, "Die Vorschau nimmt dein aktuelles Ziel als {ziel}. Ein Text, den du einträgst, wird automatisch eingeschaltet.", 2)
+    c:SetHeight(-y + 20)
+
     c = NewPage("Module"); y = -6
     y = Header(c, y, "Module ein- und ausschalten")
     y = Note(c, y, "Macht ein Teil Ärger, schalte nur diesen ab. Alles andere läuft weiter.", 1)
@@ -1211,7 +1335,7 @@ function ns.CreateOptions()
         { "Anzeige", { "Allgemein", "Aussehen", "Gruppengrößen", "Meine Zeile & Begleiter", "Schlachtzug" } },
         { "Heilen", { "Reinigen", "Mana" } },
         { "Buffs", { "Buff-Wächter", "Reagenzien & Check" } },
-        { "Bedienung", { "Klicks & Tasten", "Obere Leiste" } },
+        { "Bedienung", { "Klicks & Tasten", "Obere Leiste", "Ansagen" } },
         { "Verwaltung", { "Profile & Export", "Module", "Diagnose" } },
     }
     local byName = {}

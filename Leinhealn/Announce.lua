@@ -1,0 +1,211 @@
+-- Leinheal'n – Ansagen: beim Tastendruck auf einen Zauber eine (zufaellige) eigene Nachricht senden
+-- Forever laesst Chat nur waehrend deines eigenen Tastendrucks zu: deshalb haengt das Modul am Zaubern selbst,
+-- nicht am Ende des Zaubers. Gilt fuer Aktionsleisten, Makros (/cast) und die Leinheal'n-Felder.
+local ADDON, ns = ...
+
+local issecret = issecretvalue or function() return false end
+
+local DEFAULT_TEXTS = {
+    { "Beschwörung", "Beschwöre {ziel} – bitte aufs Portal klicken!" },
+    { "Summoning", "Beschwöre {ziel} – bitte aufs Portal klicken!" },
+    { "herbeizaubern", "Zaubere {zauber} – meldet euch, wer etwas braucht." },
+    { "Conjure", "Zaubere {zauber} – meldet euch, wer etwas braucht." },
+    { "Seelenstein", "Seelenstein liegt auf {ziel}." },
+    { "Soulstone", "Seelenstein liegt auf {ziel}." },
+    { "Wiederbelebung", "Belebe {ziel} wieder." },
+    { "Erlösung", "Belebe {ziel} wieder." },
+    { "Auferstehung", "Belebe {ziel} wieder." },
+}
+
+local function BaseName(name)
+    if not name or issecret(name) then return nil end
+    return (name:gsub("%s*%(.-%)%s*$", ""))
+end
+
+local function A()
+    local cd = ns.cdb
+    if not cd then return nil end
+    cd.announce = cd.announce or { enabled = true, list = {} }
+    cd.announce.list = cd.announce.list or {}
+    if cd.announce.enabled == nil then cd.announce.enabled = true end
+    return cd.announce
+end
+ns.AnnData = A
+
+local function DefaultText(name)
+    for _, d in ipairs(DEFAULT_TEXTS) do
+        if name:find(d[1], 1, true) then return d[2] end
+    end
+    return "{zauber} auf {ziel}."
+end
+
+-- Eintrag anlegen (ausgeschaltet, mit neutraler Standard-Nachricht)
+function ns.AnnAdd(info)
+    local a = A()
+    if not a or not info then return nil end
+    local name
+    if info.kind == "spell" then
+        name = BaseName(C_Spell.GetSpellName(info.id))
+    elseif info.kind == "item" then
+        local ok, n = pcall(C_Item.GetItemNameByID, info.id)
+        name = ok and BaseName(n) or nil
+    end
+    if not name then return nil end
+    if not a.list[name] then
+        local water = name:find("herbeizaubern", 1, true) or name:find("Conjure", 1, true)
+        a.list[name] = {
+            kind = info.kind, id = info.id, on = false,
+            texts = { { t = DefaultText(name), on = true }, { t = "", on = false }, { t = "", on = false },
+                      { t = "", on = false }, { t = "", on = false }, { t = "", on = false } },
+            order = "random",
+            ch = { party = true, raid = true, say = false, whisper = false },
+            cd = water and 60 or 10, groupOnly = true, noCombat = false,
+            idx = 0, last = 0,
+        }
+    end
+    return name
+end
+
+function ns.AnnRemove(name)
+    local a = A()
+    if a then a.list[name] = nil end
+end
+
+function ns.AnnNames()
+    local a = A()
+    local t = {}
+    if a then for n in pairs(a.list) do t[#t + 1] = n end end
+    table.sort(t)
+    return t
+end
+
+local function Fill(text, spell, target)
+    local me = UnitName("player") or ""
+    target = target or ""
+    return (text:gsub("{ziel}", target):gsub("{target}", target)
+                :gsub("{zauber}", spell):gsub("{spell}", spell)
+                :gsub("{ich}", me):gsub("{me}", me))
+end
+
+local function PickText(e)
+    local pool = {}
+    for _, t in ipairs(e.texts) do
+        if t.on and t.t and t.t ~= "" then pool[#pool + 1] = t.t end
+    end
+    if #pool == 0 then return nil end
+    if e.order == "seq" then
+        e.idx = (e.idx or 0) % #pool + 1
+        return pool[e.idx]
+    end
+    return pool[math.random(#pool)]
+end
+
+local function Send(msg, chan, who)
+    local f = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if f then pcall(f, msg, chan, nil, who) end
+end
+
+local function TargetName(unit)
+    unit = unit or "target"
+    local ok, n = pcall(GetUnitName, unit, true)
+    if not ok or issecret(n) or not n then return nil end
+    return n
+end
+
+local function IsPlayerTarget(unit)
+    local ok, p = pcall(UnitIsPlayer, unit or "target")
+    return ok and not issecret(p) and p
+end
+
+-- Herzstueck: wird bei jedem Zauber-Tastendruck aufgerufen
+local function Fire(name, unit, preview)
+    local a = A()
+    name = BaseName(name)
+    if not a or not name then return end
+    local e = a.list[name]
+    if not e then return end
+    if not preview then
+        -- ein Tastendruck kann mehrere Haken ausloesen: kurz hintereinander nur einmal
+        local t0 = GetTime()
+        if e.lastPress and t0 - e.lastPress < 0.4 then return end
+        e.lastPress = t0
+        if not a.enabled or not e.on then return end
+        if e.noCombat and InCombatLockdown() then return end
+        local inGroup = IsInGroup()
+        if e.groupOnly and not inGroup then return end
+        local now = GetTime()
+        if (e.cd or 0) > 0 and now - (e.last or 0) < e.cd then return end
+        e.last = now
+    end
+    local text = PickText(e)
+    if not text then return end
+    local target = TargetName(unit)
+    local msg = Fill(text, name, target or "?")
+    if preview then
+        ns.Print("Vorschau: " .. msg)
+        return
+    end
+    if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and (e.ch.party or e.ch.raid) then
+        Send(msg, "INSTANCE_CHAT")
+    elseif IsInRaid() and e.ch.raid then
+        Send(msg, "RAID")
+    elseif IsInGroup() and e.ch.party then
+        Send(msg, "PARTY")
+    end
+    if e.ch.say then Send(msg, "SAY") end
+    if e.ch.whisper and target and target ~= "?" and IsPlayerTarget(unit) then
+        local ok, self = pcall(UnitIsUnit, unit or "target", "player")
+        if not (ok and not issecret(self) and self) then Send(msg, "WHISPER", target) end
+    end
+end
+ns.AnnFire = Fire
+
+function ns.AnnPreview(name) Fire(name, "target", true) end
+
+-- Haken: Aktionsleisten, Makros, Leinheal'n-Felder (Zauber und Gegenstaende)
+local hooked = false
+local function Hook()
+    if hooked then return end
+    hooked = true
+    if UseAction then
+        hooksecurefunc("UseAction", function(slot, unit)
+            local ok, kind, id = pcall(GetActionInfo, slot)
+            if not ok or issecret(kind) then return end
+            if kind == "spell" and id and not issecret(id) then
+                Fire(C_Spell.GetSpellName(id), unit)
+            elseif kind == "item" and id and not issecret(id) then
+                local okN, n = pcall(C_Item.GetItemNameByID, id)
+                if okN then Fire(n, unit) end
+            end
+            -- Makros laufen ueber /cast -> CastSpellByName (eigener Haken)
+        end)
+    end
+    if CastSpellByName then
+        hooksecurefunc("CastSpellByName", function(name, unit) Fire(name, unit) end)
+    end
+    if CastSpellByID then
+        hooksecurefunc("CastSpellByID", function(id, unit)
+            if id and not issecret(id) then Fire(C_Spell.GetSpellName(id), unit) end
+        end)
+    end
+    if C_Spell and C_Spell.CastSpell then
+        pcall(hooksecurefunc, C_Spell, "CastSpell", function(id, unit)
+            if type(id) == "number" then Fire(C_Spell.GetSpellName(id), unit)
+            elseif type(id) == "string" then Fire(id, unit) end
+        end)
+    end
+    if UseItemByName then
+        hooksecurefunc("UseItemByName", function(item, unit)
+            local n = item
+            if type(item) == "number" or (type(item) == "string" and item:match("^item:")) then
+                local okN, nn = pcall(C_Item.GetItemNameByID, item)
+                n = okN and nn or nil
+            end
+            Fire(n, unit)
+        end)
+    end
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:SetScript("OnEvent", function() Hook() end)
