@@ -6,6 +6,8 @@ local ADDON, ns = ...
 local issecret = issecretvalue or function() return false end
 
 local DEFAULT_TEXTS = {
+    { "herstellen", "Stelle {zauber} her." },
+    { "Create ", "Stelle {zauber} her." },
     { "Beschwörung", "Beschwöre {ziel} – bitte aufs Portal klicken!" },
     { "Summoning", "Beschwöre {ziel} – bitte aufs Portal klicken!" },
     { "herbeizaubern", "Zaubere {zauber} – meldet euch, wer etwas braucht." },
@@ -192,6 +194,16 @@ local function Hook()
         pcall(hooksecurefunc, C_Spell, "CastSpell", function(id, unit)
             if type(id) == "number" then Fire(C_Spell.GetSpellName(id), unit)
             elseif type(id) == "string" then Fire(id, unit) end
+        end)
+    end
+    -- Gegenstand aus der Tasche benutzen (Rechtsklick)
+    if C_Container and C_Container.UseContainerItem then
+        pcall(hooksecurefunc, C_Container, "UseContainerItem", function(bag, slot, unit)
+            local okI, id = pcall(C_Container.GetContainerItemID, bag, slot)
+            if okI and id and not issecret(id) then
+                local okN, n = pcall(C_Item.GetItemNameByID, id)
+                if okN then Fire(n, unit) end
+            end
         end)
     end
     if UseItemByName then
