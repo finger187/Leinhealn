@@ -62,7 +62,7 @@ function ns.AnnAdd(info)
             order = "random",
             ch = { party = true, raid = true, say = false, whisper = false },
             cd = water and 60 or 10, groupOnly = true, noCombat = false,
-            idx = 0, last = 0,
+            idx = 0,
         }
     end
     return name
@@ -119,6 +119,10 @@ local function IsPlayerTarget(unit)
     return ok and not issecret(p) and p
 end
 
+-- Zeitstempel nur fuer diese Sitzung (GetTime beginnt nach jedem Rechnerstart wieder bei null –
+-- gespeichert wuerde der Spam-Schutz nach einem Neustart alles blockieren)
+local rt = {}
+
 -- Nachrichten, die erst beim naechsten Tasten-/Mausdruck raus duerfen (Zauber aus der Tasche)
 local pending = {}
 local function Flush()
@@ -140,15 +144,18 @@ local function Fire(name, unit, preview, tname, deferred)
     if not preview then
         -- ein Tastendruck kann mehrere Haken ausloesen: kurz hintereinander nur einmal
         local t0 = GetTime()
-        if e.lastPress and t0 - e.lastPress < (deferred and 1.5 or 0.4) then return end
-        e.lastPress = t0
+        local r = rt[name] or {}
+        rt[name] = r
+        e.last, e.lastPress = nil, nil -- alte, gespeicherte Werte aus frueheren Versionen weg
+        if r.press and t0 - r.press >= 0 and t0 - r.press < (deferred and 1.5 or 0.4) then return end
+        r.press = t0
         if not a.enabled or not e.on then return end
         if e.noCombat and InCombatLockdown() then return end
         local inGroup = IsInGroup()
         if e.groupOnly and not inGroup then return end
         local now = GetTime()
-        if (e.cd or 0) > 0 and now - (e.last or 0) < e.cd then return end
-        e.last = now
+        if (e.cd or 0) > 0 and r.last and now - r.last >= 0 and now - r.last < e.cd then return end
+        r.last = now
     end
     local text = PickText(e)
     if not text then return end
